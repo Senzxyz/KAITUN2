@@ -40,3 +40,32 @@ export async function GET(req: NextRequest) {
     screens: screens.map((s) => ({ ...s, key_note: s.license_key ? notes[s.license_key] || '' : '' })),
   });
 }
+
+// ?sync_key=APL-XXXX deletes one screen; ?offline=1 deletes every screen silent for 10+ minutes
+export async function DELETE(req: NextRequest) {
+  if (!(await ownerFromRequest(req))) {
+    return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
+  }
+  const supabase = getSupabaseAdmin();
+  const syncKey = req.nextUrl.searchParams.get('sync_key')?.trim().toUpperCase() || '';
+  if (syncKey) {
+    const { data: row } = await supabase
+      .from('farm_accounts')
+      .select('license_key, user_id')
+      .eq('sync_key', syncKey)
+      .maybeSingle();
+    if (row?.license_key && row.user_id) {
+      await supabase.from('license_devices').delete().eq('license_key', row.license_key).eq('user_id', row.user_id);
+    }
+    const { error } = await supabase.from('farm_accounts').delete().eq('sync_key', syncKey);
+    if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true, deleted: 1 });
+  }
+  if (req.nextUrl.searchParams.get('offline') === '1') {
+    const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const { data, error } = await supabase.from('farm_accounts').delete().lt('updated_at', since).select('sync_key');
+    if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true, deleted: (data || []).length });
+  }
+  return NextResponse.json({ ok: false, error: 'missing sync_key' }, { status: 400 });
+}

@@ -201,6 +201,15 @@ export default function AdminPage() {
                 onlyOnline={onlyOnline}
                 setOnlyOnline={setOnlyOnline}
                 onReload={loadScreens}
+                onDelete={async (q, label) => {
+                  if (!owner || !window.confirm(label)) return;
+                  await fetch(`/api/admin/screens?${q}`, {
+                    method: 'DELETE',
+                    headers: { Authorization: `Bearer ${owner.token}` },
+                  });
+                  loadScreens();
+                  load();
+                }}
               />
             ) : (
             <>
@@ -277,7 +286,7 @@ export default function AdminPage() {
                     <tr>
                       <th className="py-2 pl-4 pr-2 font-medium">คีย์</th>
                       <th className="px-2 py-2 font-medium">ลูกค้า</th>
-                      <th className="px-2 py-2 text-right font-medium">จอ</th>
+                      <th className="px-2 py-2 text-right font-medium" title="จอที่รันอยู่ตอนนี้ / จอสูงสุด">จอ (รันอยู่)</th>
                       <th className="px-2 py-2 text-right font-medium">เครื่อง</th>
                       <th className="py-2 pl-2 pr-4 text-right font-medium">จัดการ</th>
                     </tr>
@@ -390,12 +399,14 @@ function AllScreens({
   onlyOnline,
   setOnlyOnline,
   onReload,
+  onDelete,
 }: {
   screens: AdminScreen[];
   nowMs: number;
   onlyOnline: boolean;
   setOnlyOnline: (v: boolean) => void;
   onReload: () => void;
+  onDelete: (query: string, confirmText: string) => void;
 }) {
   const lang: Lang = 'th';
   const online = screens.filter((s) => isOnline(s, nowMs));
@@ -421,6 +432,16 @@ function AllScreens({
         <button onClick={onReload} className="rounded-md border border-line px-2.5 py-1 text-mute hover:text-ink">
           โหลดใหม่
         </button>
+        {screens.length > online.length && (
+          <button
+            onClick={() =>
+              onDelete('offline=1', `ลบจอที่ออฟไลน์ทั้งหมด ${screens.length - online.length} จอ? ลบแล้วกู้คืนไม่ได้`)
+            }
+            className="rounded-md border border-ember/50 px-2.5 py-1 text-ember hover:bg-ember/10"
+          >
+            ลบจอออฟไลน์ทั้งหมด
+          </button>
+        )}
       </div>
       <div className="overflow-x-auto rounded-lg border border-line">
         <table className="w-full min-w-[820px] text-sm">
@@ -431,7 +452,8 @@ function AllScreens({
               <th className="px-2 py-2 font-medium">กำลังทำ</th>
               <th className="px-2 py-2 text-right font-medium">เพชร</th>
               <th className="px-2 py-2 text-right font-medium">ต่อชม.</th>
-              <th className="py-2 pl-2 pr-4 text-right font-medium">ล่าสุด</th>
+              <th className="px-2 py-2 text-right font-medium">ล่าสุด</th>
+              <th className="py-2 pl-2 pr-4" />
             </tr>
           </thead>
           <tbody>
@@ -460,13 +482,27 @@ function AllScreens({
                   <td className="num px-2 py-2 text-right text-leaf">
                     {s.gems_per_hour > 0 ? `+${compact(s.gems_per_hour)}` : <span className="text-faint">0</span>}
                   </td>
-                  <td className="py-2 pl-2 pr-4 text-right text-xs text-mute">{ago(s.updated_at, nowMs, lang)}</td>
+                  <td className="px-2 py-2 text-right text-xs text-mute">{ago(s.updated_at, nowMs, lang)}</td>
+                  <td className="py-2 pl-2 pr-4 text-right">
+                    <button
+                      onClick={() =>
+                        onDelete(
+                          `sync_key=${encodeURIComponent(s.sync_key)}`,
+                          `ลบจอ ${s.username}? ถ้ายังรันอยู่จะกลับมาเองภายใน 2 นาที`
+                        )
+                      }
+                      className="rounded px-2 py-1 text-xs text-ember hover:bg-ember/10"
+                      aria-label={`ลบจอ ${s.username}`}
+                    >
+                      ลบ
+                    </button>
+                  </td>
                 </tr>
               );
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-mute">
+                <td colSpan={7} className="px-4 py-6 text-mute">
                   ไม่มีจอ
                 </td>
               </tr>

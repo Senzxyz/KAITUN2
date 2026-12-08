@@ -50,9 +50,19 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
 
-  const { data: devices } = await supabase.from('license_devices').select('license_key');
+  // running screens per key (reported in the last 10 minutes)
+  const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const { data: live } = await supabase
+    .from('farm_accounts')
+    .select('license_key, user_id')
+    .gt('updated_at', since);
+  const seen = new Set<string>();
   const counts: Record<string, number> = {};
-  for (const d of devices || []) {
+  for (const d of live || []) {
+    if (!d.license_key) continue;
+    const id = `${d.license_key}:${d.user_id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
     counts[d.license_key] = (counts[d.license_key] || 0) + 1;
   }
 
@@ -140,6 +150,9 @@ export async function PATCH(req: NextRequest) {
     const supabase = getSupabaseAdmin();
     if (body.reset_devices === true) {
       await supabase.from('license_devices').delete().eq('license_key', keyCode);
+      // drop this key's screens that are no longer running
+      const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+      await supabase.from('farm_accounts').delete().eq('license_key', keyCode).lt('updated_at', since);
     }
 
     if (Object.keys(updates).length > 0) {

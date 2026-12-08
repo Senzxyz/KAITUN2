@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 
+const ACTIVE_MS = 10 * 60 * 1000;
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -63,15 +65,28 @@ export async function POST(req: NextRequest) {
     // Screen / Account limit check
     const { data: devices, error: devErr } = await supabase
       .from('license_devices')
-      .select('user_id')
+      .select('user_id, last_seen')
       .eq('license_key', keyCode);
 
     if (devErr) {
       return NextResponse.json({ ok: false, error: devErr.message }, { status: 500 });
     }
 
-    const existing = (devices || []).some((d) => Number(d.user_id) === userId);
-    const usedCount = (devices || []).length;
+    // A slot is taken only by a screen that is really running: it reported in the last
+    // 10 minutes or verified in the last 10 minutes. Old accounts free their slot by themselves.
+    const since = new Date(Date.now() - ACTIVE_MS).toISOString();
+    const { data: live } = await supabase
+      .from('farm_accounts')
+      .select('user_id')
+      .eq('license_key', keyCode)
+      .gt('updated_at', since);
+    const liveIds = new Set((live || []).map((r) => Number(r.user_id)));
+    const active = (devices || []).filter(
+      (d) => liveIds.has(Number(d.user_id)) || new Date(d.last_seen).getTime() > Date.now() - ACTIVE_MS
+    );
+
+    const existing = active.some((d) => Number(d.user_id) === userId);
+    const usedCount = active.length;
 
     if (!existing && keyRow.max_devices > 0 && usedCount >= keyRow.max_devices) {
       return NextResponse.json(
