@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, KeyRound, RefreshCw, X } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
+import { DiscordUser, useDiscord } from '@/lib/discord';
 import {
   GEAR_TONE,
   GearItem,
@@ -84,7 +85,11 @@ const T = {
     saved: 'บันทึกแล้ว',
     saveFail: 'บันทึกไม่สำเร็จ',
     refresh: 'โหลดใหม่',
-    admin: 'สำหรับเจ้าของร้าน',
+    login: 'เข้าสู่ระบบ Discord',
+    logout: 'ออกจากระบบ',
+    manageKeys: 'จัดการคีย์',
+    gateDiscord: 'เข้าสู่ระบบด้วย Discord',
+    gateDiscordHelp: 'ถ้าเคยใส่คีย์ตอนล็อกอินไว้ เว็บจะดึงคีย์มาให้เอง',
   },
   en: {
     gateTitle: 'Enter your SENZY key',
@@ -143,7 +148,11 @@ const T = {
     saved: 'Saved',
     saveFail: 'Could not save',
     refresh: 'Reload',
-    admin: 'Shop owner',
+    login: 'Log in with Discord',
+    logout: 'Log out',
+    manageKeys: 'Manage keys',
+    gateDiscord: 'Log in with Discord',
+    gateDiscordHelp: 'If you used a key while logged in before, it loads automatically.',
   },
 };
 type Dict = (typeof T)['th'];
@@ -176,6 +185,9 @@ export default function Page() {
   const [showOffline, setShowOffline] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [notifyOpen, setNotifyOpen] = useState(false);
+  const discord = useDiscord();
+  const autoLoaded = useRef(false);
+  const lastSaved = useRef('');
 
   useEffect(() => {
     try {
@@ -241,6 +253,43 @@ export default function Page() {
     };
   }, [licenseKey, refresh]);
 
+  // logged in with no key on this device: use the key saved to their Discord (once per visit)
+  useEffect(() => {
+    const u = discord.user;
+    if (!ready || !u || licenseKey || autoLoaded.current) return;
+    autoLoaded.current = true;
+    fetch('/api/user/key', { headers: { Authorization: `Bearer ${u.token}` }, cache: 'no-store' })
+      .then((r) => r.json())
+      .then(async (d) => {
+        if (!d.ok || !d.license_key) return;
+        const data = await loadScreens(d.license_key);
+        if (!data.ok) return;
+        try {
+          localStorage.setItem(KEY_STORE, d.license_key);
+        } catch {
+          // ignore
+        }
+        lastSaved.current = d.license_key;
+        setResp(data);
+        if (data.now) setClockOffset(new Date(data.now).getTime() - Date.now());
+        setLicenseKey(d.license_key);
+      })
+      .catch(() => {});
+  }, [ready, discord.user, licenseKey]);
+
+  // logged in with a key: remember it on their Discord account
+  useEffect(() => {
+    const u = discord.user;
+    // owners open customers' keys from /admin: don't save those as their own
+    if (!u || discord.isOwner || !licenseKey || lastSaved.current === licenseKey) return;
+    lastSaved.current = licenseKey;
+    fetch('/api/user/key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${u.token}` },
+      body: JSON.stringify({ license_key: licenseKey }),
+    }).catch(() => {});
+  }, [discord.user, discord.isOwner, licenseKey]);
+
   // re-render "x min ago" and online state without hitting the server
   useEffect(() => {
     const id = setInterval(() => setTick(Date.now()), 15_000);
@@ -260,6 +309,8 @@ export default function Page() {
         t={t}
         lang={lang}
         setLang={setLang}
+        discordUser={discord.user}
+        onDiscord={() => discord.login('/')}
         onOk={(k, data) => {
           try {
             localStorage.setItem(KEY_STORE, k);
@@ -317,6 +368,7 @@ export default function Page() {
               {t.changeKey}
             </button>
             <LangSwitch lang={lang} setLang={setLang} />
+            <Account t={t} d={discord} />
           </div>
         </div>
       </header>
@@ -390,12 +442,6 @@ export default function Page() {
 
           <SharedLog t={t} screens={showOffline ? screens : online} />
         </div>
-
-        <footer className="mt-16 text-xs text-faint">
-          <a href="/admin" className="hover:text-mute">
-            {t.admin}
-          </a>
-        </footer>
       </main>
 
       {selectedScreen && (
@@ -431,6 +477,57 @@ function LangSwitch({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void 
   );
 }
 
+function Account({ t, d }: { t: Dict; d: ReturnType<typeof useDiscord> }) {
+  const [open, setOpen] = useState(false);
+  if (!d.checked) return null;
+  if (!d.user) {
+    return (
+      <button
+        onClick={() => d.login('/')}
+        className="rounded-md px-2.5 py-1 text-mute hover:bg-raised hover:text-ink"
+      >
+        {t.login}
+      </button>
+    );
+  }
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex items-center gap-2 rounded-md px-1.5 py-0.5 hover:bg-raised"
+      >
+        {d.user.avatar ? (
+          <img src={d.user.avatar} alt="" className="h-6 w-6 rounded-full" />
+        ) : (
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-raised text-xs">
+            {d.user.name.slice(0, 1)}
+          </span>
+        )}
+        <span className="hidden max-w-[120px] truncate text-ink md:inline">{d.user.name}</span>
+      </button>
+      {open && (
+        <div className="absolute right-0 z-30 mt-2 w-44 rounded-md border border-line bg-panel py-1 text-sm shadow-lg">
+          {d.isOwner && (
+            <a href="/admin" className="block px-3 py-2 text-ink hover:bg-raised">
+              {t.manageKeys}
+            </a>
+          )}
+          <button
+            onClick={() => {
+              setOpen(false);
+              d.logout();
+            }}
+            className="block w-full px-3 py-2 text-left text-mute hover:bg-raised hover:text-ink"
+          >
+            {t.logout}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Stat({ label, value, tone = 'text-ink' }: { label: string; value: string; tone?: string }) {
   return (
     <div>
@@ -444,11 +541,15 @@ function KeyGate({
   t,
   lang,
   setLang,
+  discordUser,
+  onDiscord,
   onOk,
 }: {
   t: Dict;
   lang: Lang;
   setLang: (l: Lang) => void;
+  discordUser: DiscordUser | null;
+  onDiscord: () => void;
   onOk: (key: string, data: ScreensResponse) => void;
 }) {
   const [value, setValue] = useState('');
@@ -513,6 +614,18 @@ function KeyGate({
           >
             {busy ? t.gateChecking : t.gateBtn}
           </button>
+          {!discordUser && (
+            <div className="mt-8 border-t border-line pt-6">
+              <button
+                type="button"
+                onClick={onDiscord}
+                className="w-full rounded-md border border-line px-4 py-2.5 text-sm font-medium text-ink hover:bg-raised"
+              >
+                {t.gateDiscord}
+              </button>
+              <p className="mt-2 text-xs text-mute">{t.gateDiscordHelp}</p>
+            </div>
+          )}
         </form>
       </div>
     </div>

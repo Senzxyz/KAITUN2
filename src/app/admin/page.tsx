@@ -2,16 +2,7 @@ se client';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Copy, Lock, Trash2, Unlock } from 'lucide-react';
-import { getSupabaseBrowser } from '@/lib/supabase-browser';
-
-// UI gate only; the API checks the same IDs on every request
-const OWNER_IDS = new Set(['1005357318281641994', '1487524009703903364']);
-
-interface Owner {
-  id: string;
-  name: string;
-  token: string;
-}
+import { useDiscord } from '@/lib/discord';
 
 interface KeyRow {
   key_code: string;
@@ -28,8 +19,7 @@ interface KeyRow {
 }
 
 export default function AdminPage() {
-  const [owner, setOwner] = useState<Owner | null>(null);
-  const [checked, setChecked] = useState(false);
+  const { user: owner, checked, isOwner, login: discordLogin, logout } = useDiscord();
   const [keys, setKeys] = useState<KeyRow[]>([]);
   const [note, setNote] = useState('');
   const [maxDevices, setMaxDevices] = useState(10);
@@ -39,35 +29,10 @@ export default function AdminPage() {
   const [copied, setCopied] = useState('');
   const [error, setError] = useState('');
 
+  // logged in but not an owner: nothing to manage here, back to the dashboard
   useEffect(() => {
-    const sb = getSupabaseBrowser();
-    if (!sb) {
-      setChecked(true);
-      return;
-    }
-    const sync = async () => {
-      const { data } = await sb.auth.getSession();
-      const u = data.session?.user;
-      if (u) {
-        const id = String(
-          u.user_metadata?.provider_id || u.identities?.find((i) => i.provider === 'discord')?.id || ''
-        );
-        setOwner({
-          id,
-          name: String(u.user_metadata?.custom_claims?.global_name || u.user_metadata?.full_name || 'Discord'),
-          token: data.session!.access_token,
-        });
-      } else {
-        setOwner(null);
-      }
-      setChecked(true);
-    };
-    sync();
-    const { data: sub } = sb.auth.onAuthStateChange(() => sync());
-    return () => sub.subscription.unsubscribe();
-  }, []);
-
-  const isOwner = Boolean(owner && OWNER_IDS.has(owner.id));
+    if (checked && owner && !isOwner) window.location.replace('/');
+  }, [checked, owner, isOwner]);
 
   const api = useCallback(
     async (method: string, body?: unknown, qs = '') => {
@@ -97,19 +62,7 @@ export default function AdminPage() {
     if (isOwner) load();
   }, [isOwner, load]);
 
-  const login = async () => {
-    const sb = getSupabaseBrowser();
-    if (!sb) return;
-    await sb.auth.signInWithOAuth({
-      provider: 'discord',
-      options: { redirectTo: `${window.location.origin}/admin` },
-    });
-  };
-
-  const logout = async () => {
-    await getSupabaseBrowser()?.auth.signOut();
-    setOwner(null);
-  };
+  const login = () => discordLogin('/admin');
 
   const create = async (tier: 'normal' | 'premium') => {
     setError('');
@@ -182,8 +135,7 @@ export default function AdminPage() {
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         {!checked ? null : !owner ? (
           <div className="max-w-sm">
-            <h1 className="text-xl font-semibold">เข้าสู่ระบบเจ้าของร้าน</h1>
-            <p className="mt-2 text-sm text-mute">ใช้บัญชี Discord ที่ได้รับสิทธิ์จัดการคีย์</p>
+            <h1 className="text-xl font-semibold">เข้าสู่ระบบ</h1>
             <button
               onClick={login}
               className="mt-5 rounded-md bg-[#5865F2] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110"
@@ -192,7 +144,7 @@ export default function AdminPage() {
             </button>
           </div>
         ) : !isOwner ? (
-          <p className="text-mute">บัญชีนี้ไม่มีสิทธิ์จัดการคีย์</p>
+          null
         ) : (
           <>
             <section className="rounded-lg border border-line p-5">

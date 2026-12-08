@@ -7,6 +7,9 @@ create index if not exists idx_farm_accounts_license_updated
 
 alter table public.farm_accounts add column if not exists gear jsonb;
 
+-- Discord login remembers the user's SENZY key (open the site on any device)
+alter table public.user_webhooks add column if not exists license_key text;
+
 -- 2) the website calls this straight from the browser (no Vercel function per refresh).
 --    It only answers for a real, active key and never returns other keys' screens.
 create or replace function public.dashboard_screens(p_key text)
