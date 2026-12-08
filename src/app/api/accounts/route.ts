@@ -57,19 +57,20 @@ export async function GET(req: NextRequest) {
 
     const { data: keyRow } = await supabase
       .from('license_keys')
-      .select('active, tier')
+      .select('active')
       .eq('key_code', licenseKey)
       .maybeSingle();
     if (!keyRow || !keyRow.active) {
       return NextResponse.json({ ok: false, error: 'invalid_key' }, { status: 403 });
     }
 
-    const isAdmin = keyRow.tier === 'admin'; // admin key may open any screen
-    const run = (columns: string) => {
-      let q = supabase.from('farm_accounts').select(columns).eq('sync_key', syncKey);
-      if (!isAdmin) q = q.eq('license_key', licenseKey);
-      return q.maybeSingle();
-    };
+    const run = (columns: string) =>
+      supabase
+        .from('farm_accounts')
+        .select(columns)
+        .eq('license_key', licenseKey)
+        .eq('sync_key', syncKey)
+        .maybeSingle();
 
     let result = await run(gearColumn ? `${COLUMNS}, gear` : COLUMNS);
     if (result.error && gearColumn && /gear/i.test(result.error.message)) {

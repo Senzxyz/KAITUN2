@@ -3,6 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Copy, Lock, Trash2, Unlock } from 'lucide-react';
 import { useDiscord } from '@/lib/discord';
+import { Lang, Screen, activity, ago, compact, fmt, isOnline } from '@/lib/screens';
+
+type AdminScreen = Screen & { license_key: string | null; key_note: string };
 
 interface KeyRow {
   key_code: string;
@@ -28,6 +31,10 @@ export default function AdminPage() {
   const [query, setQuery] = useState('');
   const [copied, setCopied] = useState('');
   const [error, setError] = useState('');
+  const [view, setView] = useState<'keys' | 'screens'>('keys');
+  const [screens, setScreens] = useState<AdminScreen[]>([]);
+  const [serverNow, setServerNow] = useState(0);
+  const [onlyOnline, setOnlyOnline] = useState(true);
 
   // logged in but not an owner: nothing to manage here, back to the dashboard
   useEffect(() => {
@@ -61,6 +68,28 @@ export default function AdminPage() {
   useEffect(() => {
     if (isOwner) load();
   }, [isOwner, load]);
+
+  const loadScreens = useCallback(async () => {
+    if (!owner) return;
+    const r = await fetch('/api/admin/screens', {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    const d = await r.json();
+    if (d.ok) {
+      setScreens(d.screens || []);
+      setServerNow(new Date(d.now).getTime());
+    }
+  }, [owner]);
+
+  useEffect(() => {
+    if (!isOwner || view !== 'screens') return;
+    loadScreens();
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') loadScreens();
+    }, 60_000);
+    return () => clearInterval(id);
+  }, [isOwner, view, loadScreens]);
 
   const login = () => discordLogin('/admin');
 
@@ -147,6 +176,34 @@ export default function AdminPage() {
           null
         ) : (
           <>
+            <div className="mb-6 inline-flex rounded-md border border-line p-0.5 text-sm">
+              {(
+                [
+                  ['keys', 'คีย์'],
+                  ['screens', 'ทุกจอ (ทุกคีย์)'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setView(id)}
+                  aria-pressed={view === id}
+                  className={`rounded px-3 py-1.5 ${view === id ? 'bg-raised text-ink' : 'text-mute hover:text-ink'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {view === 'screens' ? (
+              <AllScreens
+                screens={screens}
+                nowMs={serverNow || Date.now()}
+                onlyOnline={onlyOnline}
+                setOnlyOnline={setOnlyOnline}
+                onReload={loadScreens}
+              />
+            ) : (
+            <>
             <section className="rounded-lg border border-line p-5">
               <h2 className="font-semibold">สร้างคีย์ใหม่</h2>
               <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_140px_140px]">
@@ -241,7 +298,7 @@ export default function AdminPage() {
                             </button>
                             <div className="text-xs">
                               {k.tier === 'admin' ? (
-                                <span className="text-gold">Admin (เห็นทุกจอ)</span>
+                                <span className="text-gold">Admin</span>
                               ) : k.tier === 'premium' ? (
                                 <span className="text-gold">Premium</span>
                               ) : (
@@ -302,6 +359,8 @@ export default function AdminPage() {
                 </table>
               </div>
             </section>
+            </>
+            )}
           </>
         )}
       </main>
@@ -322,5 +381,99 @@ function Act({
     <button onClick={onClick} title={title} className="rounded border border-line px-2 py-1 text-mute hover:text-ink">
       {children}
     </button>
+  );
+}
+
+function AllScreens({
+  screens,
+  nowMs,
+  onlyOnline,
+  setOnlyOnline,
+  onReload,
+}: {
+  screens: AdminScreen[];
+  nowMs: number;
+  onlyOnline: boolean;
+  setOnlyOnline: (v: boolean) => void;
+  onReload: () => void;
+}) {
+  const lang: Lang = 'th';
+  const online = screens.filter((s) => isOnline(s, nowMs));
+  const rows = onlyOnline ? online : screens;
+  const gems = online.reduce((a, s) => a + (Number(s.gems) || 0), 0);
+  const rate = online.reduce((a, s) => a + (Number(s.gems_per_hour) || 0), 0);
+  return (
+    <section>
+      <div className="mb-3 flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+        <span className="text-mute">
+          ออนไลน์ <b className="num text-ink">{online.length}</b> / {screens.length} จอ
+        </span>
+        <span className="text-mute">
+          เพชรรวม <b className="num text-gem">{fmt(gems)}</b>
+        </span>
+        <span className="text-mute">
+          ต่อชม. <b className="num text-leaf">+{fmt(rate)}</b>
+        </span>
+        <label className="ml-auto inline-flex items-center gap-2 text-mute">
+          <input type="checkbox" checked={onlyOnline} onChange={(e) => setOnlyOnline(e.target.checked)} />
+          เฉพาะจอที่ออนไลน์
+        </label>
+        <button onClick={onReload} className="rounded-md border border-line px-2.5 py-1 text-mute hover:text-ink">
+          โหลดใหม่
+        </button>
+      </div>
+      <div className="overflow-x-auto rounded-lg border border-line">
+        <table className="w-full min-w-[820px] text-sm">
+          <thead className="bg-panel text-left text-xs text-mute">
+            <tr>
+              <th className="py-2 pl-4 pr-2 font-medium">ไอดี</th>
+              <th className="px-2 py-2 font-medium">คีย์</th>
+              <th className="px-2 py-2 font-medium">กำลังทำ</th>
+              <th className="px-2 py-2 text-right font-medium">เพชร</th>
+              <th className="px-2 py-2 text-right font-medium">ต่อชม.</th>
+              <th className="py-2 pl-2 pr-4 text-right font-medium">ล่าสุด</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => {
+              const a = activity(s, lang);
+              const on = isOnline(s, nowMs);
+              return (
+                <tr key={s.sync_key} className="border-t border-line">
+                  <td className="py-2 pl-4 pr-2">
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${on ? 'bg-leaf' : 'bg-faint'}`} />
+                      <span className="truncate text-ink">{s.username}</span>
+                      {s.has_secret && <span className="text-xs text-gold">★</span>}
+                    </div>
+                    <div className="pl-4 text-xs text-faint">Lv.{s.level}</div>
+                  </td>
+                  <td className="px-2 py-2">
+                    <div className="num text-xs text-mute">{s.license_key || '-'}</div>
+                    {s.key_note && <div className="truncate text-xs text-faint">{s.key_note}</div>}
+                  </td>
+                  <td className="max-w-[240px] px-2 py-2">
+                    <div className="truncate text-ink">{a.what}</div>
+                    {a.where && <div className="truncate text-xs text-mute">{a.where}</div>}
+                  </td>
+                  <td className="num px-2 py-2 text-right text-ink">{fmt(s.gems)}</td>
+                  <td className="num px-2 py-2 text-right text-leaf">
+                    {s.gems_per_hour > 0 ? `+${compact(s.gems_per_hour)}` : <span className="text-faint">0</span>}
+                  </td>
+                  <td className="py-2 pl-2 pr-4 text-right text-xs text-mute">{ago(s.updated_at, nowMs, lang)}</td>
+                </tr>
+              );
+            })}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-4 py-6 text-mute">
+                  ไม่มีจอ
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
