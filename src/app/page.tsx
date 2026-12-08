@@ -24,6 +24,7 @@ import {
   maskKey,
   parseLogs,
   screenHue,
+  splitStatus,
 } from '@/lib/screens';
 
 const KEY_STORE = 'senzy_license_key';
@@ -902,6 +903,11 @@ function ScreenTable({
                 <td className="hidden max-w-[280px] px-2 py-2.5 align-top sm:table-cell">
                   <div className="truncate text-ink">{a.what}</div>
                   {a.where && <div className="truncate text-xs text-mute">{a.where}</div>}
+                  {!dim && splitStatus(s).why && (
+                    <div className="truncate text-xs text-faint" title={splitStatus(s).why}>
+                      {splitStatus(s).why}
+                    </div>
+                  )}
                 </td>
                 <td className="num px-2 py-2.5 text-right align-top font-medium text-ink">{fmt(s.gems)}</td>
                 <td className="num hidden px-2 py-2.5 text-right align-top text-leaf sm:table-cell">
@@ -1095,7 +1101,15 @@ function DetailPanel({
         )}
 
         <div className={`flex-1 space-y-7 overflow-y-auto px-5 py-5 ${tab === 'overview' ? '' : 'hidden'}`}>
-          {screen.status && <p className="text-sm leading-relaxed text-mute">{screen.status}</p>}
+          {splitStatus(screen).why && (
+            <div className="rounded-md border border-line bg-panel px-3 py-2.5">
+              <p className="text-xs text-faint">{lang === 'th' ? 'ตอนนี้บอทกำลังทำอะไร' : 'What the bot is doing'}</p>
+              <p className="mt-1 text-sm leading-relaxed text-ink">{splitStatus(screen).why}</p>
+            </div>
+          )}
+          {splitStatus(screen).status && (
+            <p className="text-sm leading-relaxed text-mute">{splitStatus(screen).status}</p>
+          )}
 
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
             <Fact label={t.gems} value={fmt(d.gems)} tone="text-gem" />

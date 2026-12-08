@@ -151,6 +151,13 @@ const PHASE_EN: Record<string, string> = {
 };
 
 // "what is this screen doing" in one short phrase + the place it's doing it
+export function splitStatus(s: Screen): { why: string; status: string } {
+  const st = s.status || '';
+  const i = s.mode === 'Kaitun' ? st.indexOf(' | ') : -1;
+  if (i < 0) return { why: '', status: st };
+  return { why: st.slice(0, i), status: st.slice(i + 3) };
+}
+
 export function activity(s: Screen, lang: Lang): { what: string; where: string } {
   const full = activityRaw(s, lang);
   // "Boss Rush" + "Boss Rush NORMAL" -> "Boss Rush" + "NORMAL"
