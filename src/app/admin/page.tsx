@@ -281,7 +281,7 @@ export default function AdminPage() {
                 />
               </div>
               <div className="overflow-x-auto rounded-lg border border-line">
-                <table className="w-full min-w-[760px] text-sm">
+                <table className="w-full min-w-[860px] text-sm">
                   <thead className="bg-panel text-left text-xs text-mute">
                     <tr>
                       <th className="py-2 pl-4 pr-2 font-medium">คีย์</th>
@@ -319,7 +319,42 @@ export default function AdminPage() {
                           </td>
                           <td className="max-w-[200px] truncate px-2 py-2.5 text-mute">{k.note || '-'}</td>
                           <td className="num px-2 py-2.5 text-right">
-                            {k.used_devices} / {k.max_devices < 0 ? '∞' : k.max_devices}
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                onClick={() =>
+                                  k.max_devices > 1 && patch(k.key_code, { max_devices: k.max_devices - 1 })
+                                }
+                                disabled={k.max_devices <= 1}
+                                className="h-6 w-6 rounded border border-line text-mute hover:text-ink disabled:opacity-30"
+                                aria-label="ลดจอ 1"
+                              >
+                                −
+                              </button>
+                              <button
+                                onClick={() => {
+                                  const v = window.prompt(
+                                    `จำนวนจอสูงสุดของ ${k.key_code} (ใส่ 0 = ไม่จำกัด)`,
+                                    String(k.max_devices < 0 ? 0 : k.max_devices)
+                                  );
+                                  if (v === null) return;
+                                  const n = Math.floor(Number(v));
+                                  if (!Number.isFinite(n) || n < 0) return;
+                                  patch(k.key_code, { max_devices: n === 0 ? -1 : n });
+                                }}
+                                className="min-w-[64px] rounded px-1.5 py-0.5 hover:bg-raised"
+                                title="กดเพื่อตั้งจำนวนจอ"
+                              >
+                                {k.used_devices} / {k.max_devices < 0 ? '∞' : k.max_devices}
+                              </button>
+                              <button
+                                onClick={() => k.max_devices > 0 && patch(k.key_code, { max_devices: k.max_devices + 1 })}
+                                disabled={k.max_devices < 0}
+                                className="h-6 w-6 rounded border border-line text-mute hover:text-ink disabled:opacity-30"
+                                aria-label="เพิ่มจอ 1"
+                              >
+                                +
+                              </button>
+                            </div>
                           </td>
                           <td className="num px-2 py-2.5 text-right">
                             {hw} / {k.max_hwids < 0 ? '∞' : k.max_hwids || 1}
