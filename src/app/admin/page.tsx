@@ -1,4 +1,4 @@
-se client';
+'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Copy, Lock, Trash2, Unlock } from 'lucide-react';
