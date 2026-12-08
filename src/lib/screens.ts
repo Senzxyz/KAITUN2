@@ -55,7 +55,32 @@ export interface ScreenDetail extends Screen {
   mythic_units?: UnitInfo[];
   team?: UnitInfo[];
   gear?: GearInfo | null;
+  bag?: BagInfo | null;
+  pets?: PetInfo | null;
 }
+
+// one bag row: [name, rarity 1-8, grade, quality %, +level, worn by]
+export type BagItem = [string, number, string, number, number, string];
+export interface BagInfo {
+  at: number;
+  cap: number;
+  items: BagItem[];
+}
+export interface PetRow {
+  n: string;
+  r?: string;
+  l?: number;
+  s?: boolean;
+  e?: boolean;
+  c?: number;
+}
+export interface PetInfo {
+  at: number;
+  list: PetRow[];
+  eggs?: { n: string; c: number }[];
+}
+
+export const RARITY_NAMES = ['', 'Common', 'Rare', 'Epic', 'Legendary', 'Mythic', 'Limited', 'Secret', 'Divine'];
 
 export interface ScreensResponse {
   ok: boolean;

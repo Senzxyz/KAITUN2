@@ -89,6 +89,22 @@ export async function POST(req: NextRequest) {
       };
     }
 
+    // full bag + pets arrive every 5 minutes; other reports leave the stored copy as is
+    if (body.bag && typeof body.bag === 'object' && Array.isArray(body.bag.items)) {
+      record.bag = {
+        at: Number(body.bag.at) || Math.floor(Date.now() / 1000),
+        cap: Number(body.bag.cap) || 0,
+        items: body.bag.items.slice(0, 600),
+      };
+    }
+    if (body.pets && typeof body.pets === 'object' && Array.isArray(body.pets.list)) {
+      record.pets = {
+        at: Number(body.pets.at) || Math.floor(Date.now() / 1000),
+        list: body.pets.list.slice(0, 400),
+        eggs: Array.isArray(body.pets.eggs) ? body.pets.eggs.slice(0, 100) : [],
+      };
+    }
+
     if (typeof body.snapshot_b64 === 'string' && body.snapshot_b64.length > 0) {
       record.snapshot_b64 = body.snapshot_b64.slice(0, 500000);
     }
@@ -164,10 +180,12 @@ export async function POST(req: NextRequest) {
       .from('farm_accounts')
       .upsert(record, { onConflict: 'sync_key' });
 
-    // "gear" column not added in Supabase yet -> save everything else
-    if (error && 'gear' in record && /gear/i.test(error.message)) {
-      delete record.gear;
-      ({ error } = await supabase.from('farm_accounts').upsert(record, { onConflict: 'sync_key' }));
+    // newer columns (gear / bag / pets) not added in Supabase yet -> save everything else
+    for (const col of ['gear', 'bag', 'pets']) {
+      if (error && col in record && new RegExp(col, 'i').test(error.message)) {
+        delete record[col];
+        ({ error } = await supabase.from('farm_accounts').upsert(record, { onConflict: 'sync_key' }));
+      }
     }
 
     if (error) {

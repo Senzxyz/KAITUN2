@@ -6,8 +6,11 @@ import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { DiscordUser, useDiscord } from '@/lib/discord';
 import {
   GEAR_TONE,
+  BagInfo,
   GearItem,
   Lang,
+  PetInfo,
+  RARITY_NAMES,
   LogLine,
   Screen,
   ScreenDetail,
@@ -85,6 +88,20 @@ const T = {
     noPulls: 'ยังไม่ได้ Mythic หรือตัวลับ',
     secretGot: 'ได้ตัวลับแล้ว',
     screenLog: 'Log ของจอนี้',
+    tabOverview: 'ภาพรวม',
+    tabBag: 'กระเป๋า',
+    tabPets: 'สัตว์เลี้ยง',
+    allRarity: 'ทั้งหมด',
+    searchGear: 'ค้นหาชื่อเกียร์',
+    pieces: 'ชิ้น',
+    bagNote: (ago: string) => `อัปเดตทุก 5 นาทีเมื่อข้อมูลเปลี่ยน ล่าสุด ${ago}`,
+    noBag: 'ยังไม่มีข้อมูลกระเป๋า ต้องใช้สคริปต์เวอร์ชันล่าสุด ข้อมูลจะขึ้นภายใน 5 นาที',
+    noPets: 'ยังไม่มีข้อมูลสัตว์เลี้ยง ต้องใช้สคริปต์เวอร์ชันล่าสุด ข้อมูลจะขึ้นภายใน 5 นาที',
+    wornBy: 'ใส่อยู่',
+    eggs: 'ไข่ที่ยังไม่ฟัก',
+    equipped: 'ใช้อยู่',
+    shiny: 'Shiny',
+    noMatch: 'ไม่มีชิ้นที่ตรงกับตัวกรอง',
     loading: 'กำลังโหลด...',
     close: 'ปิด',
     notifyTitle: 'แจ้งเตือนเมื่อได้ตัวลับ',
@@ -157,6 +174,20 @@ const T = {
     noPulls: 'No Mythic or secret yet',
     secretGot: 'Secret obtained',
     screenLog: 'This screen’s log',
+    tabOverview: 'Overview',
+    tabBag: 'Bag',
+    tabPets: 'Pets',
+    allRarity: 'All',
+    searchGear: 'Search gear',
+    pieces: 'pieces',
+    bagNote: (ago: string) => `Updates every 5 minutes when something changes. Last: ${ago}`,
+    noBag: 'No bag data yet. Needs the latest script; it shows up within 5 minutes.',
+    noPets: 'No pet data yet. Needs the latest script; it shows up within 5 minutes.',
+    wornBy: 'Worn by',
+    eggs: 'Unhatched eggs',
+    equipped: 'Equipped',
+    shiny: 'Shiny',
+    noMatch: 'Nothing matches the filter',
     loading: 'Loading...',
     close: 'Close',
     notifyTitle: 'Alert me when a secret drops',
@@ -962,6 +993,7 @@ function DetailPanel({
   onClose: () => void;
 }) {
   const [detail, setDetail] = useState<ScreenDetail | null>(null);
+  const [tab, setTab] = useState<'overview' | 'bag' | 'pets'>('overview');
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -1029,7 +1061,40 @@ function DetailPanel({
           </button>
         </div>
 
-        <div className="flex-1 space-y-7 overflow-y-auto px-5 py-5">
+        <div className="flex gap-1 border-b border-line px-5 text-sm" role="tablist">
+          {(
+            [
+              ['overview', t.tabOverview],
+              ['bag', t.tabBag],
+              ['pets', t.tabPets],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={`-mb-px border-b-2 px-3 py-2 ${
+                tab === id ? 'border-gem text-ink' : 'border-transparent text-mute hover:text-ink'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'bag' && (
+          <div className="flex-1 overflow-y-auto px-5 py-5">
+            <BagView t={t} lang={lang} bag={detail?.bag} loading={!detail} nowMs={nowMs} />
+          </div>
+        )}
+        {tab === 'pets' && (
+          <div className="flex-1 overflow-y-auto px-5 py-5">
+            <PetsView t={t} lang={lang} pets={detail?.pets} loading={!detail} nowMs={nowMs} />
+          </div>
+        )}
+
+        <div className={`flex-1 space-y-7 overflow-y-auto px-5 py-5 ${tab === 'overview' ? '' : 'hidden'}`}>
           {screen.status && <p className="text-sm leading-relaxed text-mute">{screen.status}</p>}
 
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
@@ -1127,6 +1192,149 @@ function DetailPanel({
         </div>
       </aside>
     </div>
+  );
+}
+
+function BagView({
+  t,
+  lang,
+  bag,
+  loading,
+  nowMs,
+}: {
+  t: Dict;
+  lang: Lang;
+  bag?: BagInfo | null;
+  loading: boolean;
+  nowMs: number;
+}) {
+  const [rarity, setRarity] = useState(0);
+  const [q, setQ] = useState('');
+  if (loading) return <p className="text-sm text-mute">{t.loading}</p>;
+  if (!bag || !Array.isArray(bag.items)) return <p className="text-sm text-faint">{t.noBag}</p>;
+  const counts: Record<number, number> = {};
+  for (const it of bag.items) counts[it[1]] = (counts[it[1]] || 0) + 1;
+  const rarities = Object.keys(counts)
+    .map(Number)
+    .sort((a, b) => b - a);
+  const needle = q.trim().toLowerCase();
+  const rows = bag.items.filter(
+    (it) => (rarity === 0 || it[1] === rarity) && (!needle || it[0].toLowerCase().includes(needle))
+  );
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="num text-ink">
+          {bag.items.length}
+          {bag.cap ? ` / ${bag.cap}` : ''} <span className="text-mute">{t.pieces}</span>
+        </span>
+      </div>
+      <p className="text-xs text-faint">{t.bagNote(ago(new Date(bag.at * 1000).toISOString(), nowMs, lang))}</p>
+      <div className="flex flex-wrap gap-1.5">
+        <Chip on={rarity === 0} onClick={() => setRarity(0)}>
+          {t.allRarity} {bag.items.length}
+        </Chip>
+        {rarities.map((r) => (
+          <Chip key={r} on={rarity === r} onClick={() => setRarity(r)}>
+            <span className={GEAR_TONE[RARITY_NAMES[r]] || 'text-ink'}>{RARITY_NAMES[r] || r}</span> {counts[r]}
+          </Chip>
+        ))}
+      </div>
+      <input
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        placeholder={t.searchGear}
+        aria-label={t.searchGear}
+        className="w-full rounded-md border border-line bg-panel px-3 py-1.5 text-sm text-ink placeholder:text-faint focus:border-gem focus:outline-none"
+      />
+      {rows.length === 0 ? (
+        <p className="text-faint">{t.noMatch}</p>
+      ) : (
+        <ul className="divide-y divide-line rounded-md border border-line">
+          {rows.map((it, i) => (
+            <li key={i} className="flex items-center justify-between gap-3 px-3 py-1.5">
+              <span className="min-w-0">
+                <span className={`block truncate ${GEAR_TONE[RARITY_NAMES[it[1]]] || 'text-ink'}`}>{it[0]}</span>
+                {it[5] && (
+                  <span className="block truncate text-xs text-mute">
+                    {t.wornBy}: {it[5]}
+                  </span>
+                )}
+              </span>
+              <span className="num shrink-0 text-right">
+                {it[2] && <b className="text-ink">{it[2]}</b>}
+                <span className="ml-1.5 text-xs text-faint">{it[3]}%</span>
+                {it[4] > 0 && <span className="ml-1.5 text-mute">+{it[4]}</span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function PetsView({
+  t,
+  lang,
+  pets,
+  loading,
+  nowMs,
+}: {
+  t: Dict;
+  lang: Lang;
+  pets?: PetInfo | null;
+  loading: boolean;
+  nowMs: number;
+}) {
+  if (loading) return <p className="text-sm text-mute">{t.loading}</p>;
+  if (!pets || !Array.isArray(pets.list)) return <p className="text-sm text-faint">{t.noPets}</p>;
+  const list = [...pets.list].sort((a, b) => Number(!!b.e) - Number(!!a.e));
+  return (
+    <div className="space-y-4 text-sm">
+      <p className="text-xs text-faint">{t.bagNote(ago(new Date(pets.at * 1000).toISOString(), nowMs, lang))}</p>
+      <ul className="divide-y divide-line rounded-md border border-line">
+        {list.map((p, i) => (
+          <li key={i} className="flex items-center justify-between gap-3 px-3 py-1.5">
+            <span className="min-w-0">
+              <span className={`truncate ${GEAR_TONE[p.r || ''] || 'text-ink'}`}>{p.n}</span>
+              {p.s && <span className="ml-2 text-xs text-gold">{t.shiny}</span>}
+              {p.e && <span className="ml-2 text-xs text-leaf">{t.equipped}</span>}
+            </span>
+            <span className="num shrink-0 text-mute">
+              {typeof p.l === 'number' ? `Lv.${p.l}` : ''}
+              {p.c && p.c > 1 ? ` x${p.c}` : ''}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {pets.eggs && pets.eggs.length > 0 && (
+        <div>
+          <h4 className="mb-1.5 text-xs text-mute">{t.eggs}</h4>
+          <ul className="flex flex-wrap gap-1.5">
+            {pets.eggs.map((e, i) => (
+              <li key={i} className="rounded-md border border-line px-2 py-0.5 text-xs text-ink">
+                {e.n} <span className="num text-mute">x{e.c}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      className={`num rounded-md border px-2 py-0.5 text-xs ${
+        on ? 'border-gem bg-raised text-ink' : 'border-line text-mute hover:text-ink'
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 

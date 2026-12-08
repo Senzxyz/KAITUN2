@@ -9,7 +9,7 @@ export const revalidate = 0;
 // read straight from Supabase (dashboard_screens), so this route only runs on demand.
 const COLUMNS =
   'sync_key, license_key, username, user_id, mode, sub_mode, stage_name, difficulty, level, target_level, gems, gems_per_hour, power, red_stars, guild_name, team_up, wave, status, phase, has_secret, secret_units, mythic_units, team, logs, updated_at';
-let gearColumn = true; // off if the "gear" column hasn't been added in Supabase yet
+let extraColumns = true; // off if gear/bag/pets columns haven't been added in Supabase yet
 
 interface UnitObj {
   id?: string;
@@ -72,9 +72,9 @@ export async function GET(req: NextRequest) {
         .eq('sync_key', syncKey)
         .maybeSingle();
 
-    let result = await run(gearColumn ? `${COLUMNS}, gear` : COLUMNS);
-    if (result.error && gearColumn && /gear/i.test(result.error.message)) {
-      gearColumn = false;
+    let result = await run(extraColumns ? `${COLUMNS}, gear, bag, pets` : COLUMNS);
+    if (result.error && extraColumns && /gear|bag|pets/i.test(result.error.message)) {
+      extraColumns = false;
       result = await run(COLUMNS);
     }
     if (result.error) {
