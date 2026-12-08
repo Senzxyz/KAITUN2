@@ -1301,9 +1301,11 @@ function PetsView({
               {p.s && <span className="ml-2 text-xs text-gold">{t.shiny}</span>}
               {p.e && <span className="ml-2 text-xs text-leaf">{t.equipped}</span>}
             </span>
-            <span className="num shrink-0 text-mute">
-              {typeof p.l === 'number' ? `Lv.${p.l}` : ''}
-              {p.c && p.c > 1 ? ` x${p.c}` : ''}
+            <span className="num shrink-0 text-right">
+              {p.g && <b className="text-ink">{p.g}</b>}
+              {typeof p.q === 'number' && <span className="ml-1.5 text-xs text-faint">{p.q}%</span>}
+              {typeof p.l === 'number' && <span className="ml-1.5 text-mute">Lv.{p.l}</span>}
+              {p.c && p.c > 1 ? <span className="ml-1.5 text-mute">x{p.c}</span> : null}
             </span>
           </li>
         ))}

@@ -70,6 +70,8 @@ export interface PetRow {
   n: string;
   r?: string;
   l?: number;
+  g?: string;
+  q?: number;
   s?: boolean;
   e?: boolean;
   c?: number;
