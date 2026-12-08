@@ -25,6 +25,7 @@ import {
 
 const KEY_STORE = 'senzy_license_key';
 const LANG_STORE = 'senzy_lang';
+const LOGCUT_STORE = 'senzy_log_cut';
 const POLL_MS = 30_000;
 
 const T = {
@@ -47,6 +48,15 @@ const T = {
     noScreensHelp: 'เปิดสคริปต์ในเกมด้วยคีย์นี้ จอจะขึ้นที่นี่เองภายใน 2 นาที',
     showOffline: (n: number) => `จอที่ออฟไลน์ ${n} จอ`,
     hideOffline: 'ซ่อนจอที่ออฟไลน์',
+    selectAll: 'เลือกทั้งหมด',
+    selectedN: (n: number) => `เลือก ${n} จอ`,
+    clearLog: 'ล้าง Log',
+    deleteN: (n: number) => `ลบจอ (${n})`,
+    deleteOnlyOffline: 'ลบได้เฉพาะจอที่ออฟไลน์',
+    deleteConfirm: (n: number) => `ลบจอที่ออฟไลน์ ${n} จอ? ลบแล้วกู้คืนไม่ได้ ถ้าไอดีนั้นกลับมารันจะขึ้นใหม่เอง`,
+    deleted: (n: number) => `ลบแล้ว ${n} จอ`,
+    logCleared: 'ล้าง Log แล้ว',
+    cancel: 'ยกเลิก',
     colName: 'ไอดี',
     colDoing: 'กำลังทำ',
     colGems: 'เพชร',
@@ -110,6 +120,15 @@ const T = {
     noScreensHelp: 'Start the script in game with this key. Screens appear here within 2 minutes.',
     showOffline: (n: number) => `${n} offline screen${n === 1 ? '' : 's'}`,
     hideOffline: 'Hide offline screens',
+    selectAll: 'Select all',
+    selectedN: (n: number) => `${n} selected`,
+    clearLog: 'Clear log',
+    deleteN: (n: number) => `Delete (${n})`,
+    deleteOnlyOffline: 'Only offline screens can be deleted',
+    deleteConfirm: (n: number) => `Delete ${n} offline screen${n === 1 ? '' : 's'}? This can't be undone. If an account runs again it shows up again.`,
+    deleted: (n: number) => `Deleted ${n}`,
+    logCleared: 'Log cleared',
+    cancel: 'Cancel',
     colName: 'Account',
     colDoing: 'Doing',
     colGems: 'Gems',
@@ -183,6 +202,9 @@ export default function Page() {
   const [tick, setTick] = useState(Date.now());
   const [loading, setLoading] = useState(false);
   const [showOffline, setShowOffline] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [logCut, setLogCut] = useState<Record<string, number>>({});
+  const [toast, setToast] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [notifyOpen, setNotifyOpen] = useState(false);
   const discord = useDiscord();
@@ -195,6 +217,8 @@ export default function Page() {
       if (k) setLicenseKey(k);
       const l = localStorage.getItem(LANG_STORE);
       if (l === 'th' || l === 'en') setLang(l);
+      const cut = JSON.parse(localStorage.getItem(LOGCUT_STORE) || '{}');
+      if (cut && typeof cut === 'object') setLogCut(cut);
     } catch {
       // storage blocked: the page still works, it just won't remember
     }
@@ -301,6 +325,20 @@ export default function Page() {
   const online = useMemo(() => screens.filter((s) => isOnline(s, nowMs)), [screens, nowMs]);
   const offline = useMemo(() => screens.filter((s) => !isOnline(s, nowMs)), [screens, nowMs]);
 
+  // forget picks of screens that are gone
+  useEffect(() => {
+    setPicked((prev) => {
+      const keep = new Set(Array.from(prev).filter((k) => screens.some((s) => s.sync_key === k)));
+      return keep.size === prev.size ? prev : keep;
+    });
+  }, [screens]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(''), 2500);
+    return () => clearTimeout(id);
+  }, [toast]);
+
   if (!ready) return <div className="min-h-screen bg-night" />;
 
   if (!licenseKey) {
@@ -324,6 +362,58 @@ export default function Page() {
       />
     );
   }
+
+  const togglePick = (k: string) =>
+    setPicked((prev) => {
+      const n = new Set(prev);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+  const pickMany = (keys: string[], on: boolean) =>
+    setPicked((prev) => {
+      const n = new Set(prev);
+      for (const k of keys) {
+        if (on) n.add(k);
+        else n.delete(k);
+      }
+      return n;
+    });
+  const pickedOffline = offline.filter((s) => picked.has(s.sync_key)).map((s) => s.sync_key);
+
+  const clearPickedLogs = () => {
+    const next = { ...logCut };
+    for (const s of screens) {
+      if (!picked.has(s.sync_key)) continue;
+      const lines = parseLogs(s);
+      const newest = lines.reduce((m, l) => Math.max(m, l.t), 0);
+      next[s.sync_key] = Math.max(newest, new Date(s.updated_at).getTime()) + 2000;
+    }
+    setLogCut(next);
+    try {
+      localStorage.setItem(LOGCUT_STORE, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    setToast(t.logCleared);
+  };
+
+  const deletePicked = async () => {
+    if (pickedOffline.length === 0 || !window.confirm(t.deleteConfirm(pickedOffline.length))) return;
+    try {
+      const r = await fetch('/api/screens/manage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: licenseKey, sync_keys: pickedOffline }),
+      });
+      const d = await r.json();
+      if (d.ok) setToast(t.deleted(d.deleted || 0));
+    } catch {
+      // ignore
+    }
+    pickMany(pickedOffline, false);
+    refresh(licenseKey);
+  };
 
   const totalGems = online.reduce((a, s) => a + (Number(s.gems) || 0), 0);
   const totalRate = online.reduce((a, s) => a + (Number(s.gems_per_hour) || 0), 0);
@@ -413,7 +503,17 @@ export default function Page() {
                 <p className="mt-1 text-sm text-mute">{t.noScreensHelp}</p>
               </div>
             ) : (
-              <ScreenTable t={t} lang={lang} rows={online} nowMs={nowMs} onOpen={setSelected} selected={selected} />
+              <ScreenTable
+                t={t}
+                lang={lang}
+                rows={online}
+                nowMs={nowMs}
+                onOpen={setSelected}
+                selected={selected}
+                picked={picked}
+                onPick={togglePick}
+                onPickAll={pickMany}
+              />
             )}
 
             {offline.length > 0 && (
@@ -433,6 +533,9 @@ export default function Page() {
                       nowMs={nowMs}
                       onOpen={setSelected}
                       selected={selected}
+                      picked={picked}
+                      onPick={togglePick}
+                      onPickAll={pickMany}
                       dim
                     />
                   </div>
@@ -441,12 +544,48 @@ export default function Page() {
             )}
           </section>
 
-          <SharedLog t={t} screens={showOffline ? screens : online} />
+          <SharedLog t={t} screens={showOffline ? screens : online} logCut={logCut} />
         </div>
       </main>
 
+      {picked.size > 0 && (
+        <div className="fixed inset-x-0 bottom-4 z-30 flex justify-center px-4">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-sm shadow-xl">
+            <span className="px-1 font-medium text-ink">{t.selectedN(picked.size)}</span>
+            <button
+              onClick={clearPickedLogs}
+              className="rounded-md border border-line px-2.5 py-1 text-mute hover:text-ink"
+            >
+              {t.clearLog}
+            </button>
+            <button
+              onClick={deletePicked}
+              disabled={pickedOffline.length === 0}
+              title={pickedOffline.length === 0 ? t.deleteOnlyOffline : undefined}
+              className="rounded-md border border-ember/50 px-2.5 py-1 text-ember hover:bg-ember/10 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {t.deleteN(pickedOffline.length)}
+            </button>
+            <button
+              onClick={() => setPicked(new Set())}
+              className="rounded-md px-2.5 py-1 text-mute hover:text-ink"
+              aria-label={t.cancel}
+            >
+              {t.cancel}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div role="status" className="fixed bottom-20 left-1/2 z-30 -translate-x-1/2 rounded-md bg-raised px-3 py-1.5 text-sm text-ink">
+          {toast}
+        </div>
+      )}
+
       {selectedScreen && (
         <DetailPanel
+          logCut={logCut[selectedScreen.sync_key] || 0}
           t={t}
           lang={lang}
           licenseKey={licenseKey}
@@ -640,6 +779,9 @@ function ScreenTable({
   nowMs,
   onOpen,
   selected,
+  picked,
+  onPick,
+  onPickAll,
   dim,
 }: {
   t: Dict;
@@ -648,14 +790,28 @@ function ScreenTable({
   nowMs: number;
   onOpen: (k: string) => void;
   selected: string | null;
+  picked: Set<string>;
+  onPick: (k: string) => void;
+  onPickAll: (keys: string[], on: boolean) => void;
   dim?: boolean;
 }) {
+  const keys = rows.map((r) => r.sync_key);
+  const allOn = keys.length > 0 && keys.every((k) => picked.has(k));
   return (
     <div className="overflow-hidden rounded-lg border border-line">
       <table className="w-full text-sm">
         <thead className="hidden bg-panel text-left text-xs text-mute sm:table-header-group">
           <tr>
-            <th className="py-2 pl-4 pr-2 font-medium">{t.colName}</th>
+            <th className="w-10 py-2 pl-4">
+              <input
+                type="checkbox"
+                aria-label={t.selectAll}
+                checked={allOn}
+                onChange={() => onPickAll(keys, !allOn)}
+                className="h-4 w-4 cursor-pointer accent-[#58C4E8]"
+              />
+            </th>
+            <th className="py-2 pl-2 pr-2 font-medium">{t.colName}</th>
             <th className="px-2 py-2 font-medium">{t.colDoing}</th>
             <th className="px-2 py-2 text-right font-medium">{t.colGems}</th>
             <th className="px-2 py-2 text-right font-medium">{t.colRate}</th>
@@ -678,10 +834,20 @@ function ScreenTable({
                   }
                 }}
                 className={`cursor-pointer border-t border-line first:border-t-0 sm:first:border-t ${
-                  isSel ? 'bg-raised' : 'hover:bg-panel'
+                  isSel || picked.has(s.sync_key) ? 'bg-raised' : 'hover:bg-panel'
                 }`}
               >
-                <td className="py-2.5 pl-4 pr-2 align-top">
+                <td className="w-10 py-2.5 pl-4 align-top" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    aria-label={s.username}
+                    checked={picked.has(s.sync_key)}
+                    onChange={() => onPick(s.sync_key)}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="mt-0.5 h-4 w-4 cursor-pointer accent-[#58C4E8]"
+                  />
+                </td>
+                <td className="py-2.5 pl-2 pr-2 align-top">
                   <div className="flex items-center gap-2">
                     <span
                       aria-hidden
@@ -722,17 +888,18 @@ function ScreenTable({
   );
 }
 
-function SharedLog({ t, screens }: { t: Dict; screens: Screen[] }) {
+function SharedLog({ t, screens, logCut }: { t: Dict; screens: Screen[]; logCut: Record<string, number> }) {
   const [filter, setFilter] = useState('all');
   const lines = useMemo(() => {
     const all: LogLine[] = [];
     for (const s of screens) {
       if (filter !== 'all' && s.sync_key !== filter) continue;
-      all.push(...parseLogs(s));
+      const cut = logCut[s.sync_key] || 0;
+      all.push(...parseLogs(s).filter((l) => l.t > cut));
     }
     all.sort((a, b) => b.t - a.t);
     return all.slice(0, 250);
-  }, [screens, filter]);
+  }, [screens, filter, logCut]);
 
   // filter pointing at a screen that went away -> back to all
   useEffect(() => {
@@ -778,6 +945,7 @@ function SharedLog({ t, screens }: { t: Dict; screens: Screen[] }) {
 }
 
 function DetailPanel({
+  logCut,
   t,
   lang,
   licenseKey,
@@ -785,6 +953,7 @@ function DetailPanel({
   nowMs,
   onClose,
 }: {
+  logCut: number;
   t: Dict;
   lang: Lang;
   licenseKey: string;
@@ -833,7 +1002,9 @@ function DetailPanel({
   const on = isOnline(screen, nowMs);
   const a = activity(screen, lang);
   const pulls = [...(detail?.secret_units || []), ...(detail?.mythic_units || [])];
-  const ownLog = parseLogs(screen).reverse();
+  const ownLog = parseLogs(screen)
+    .filter((l) => l.t > logCut)
+    .reverse();
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true" aria-label={screen.username}>
