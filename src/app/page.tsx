@@ -344,6 +344,7 @@ export default function Page() {
               <KeyRound className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px" />
               {maskKey(licenseKey)}
               {resp?.tier === 'premium' && <span className="ml-2 text-gold">Premium</span>}
+              {resp?.tier === 'admin' && <span className="ml-2 text-gold">Admin</span>}
             </span>
             <button
               onClick={() => setNotifyOpen(true)}
@@ -559,7 +560,7 @@ function KeyGate({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const k = value.trim().toUpperCase();
-    if (k.length < 8) {
+    if (k.length < 6) {
       setErr(t.errInvalid);
       return;
     }

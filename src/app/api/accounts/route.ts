@@ -49,7 +49,7 @@ export async function GET(req: NextRequest) {
   try {
     const licenseKey = req.nextUrl.searchParams.get('license_key')?.trim().toUpperCase() || '';
     const syncKey = req.nextUrl.searchParams.get('sync_key')?.trim().toUpperCase() || '';
-    if (licenseKey.length < 8 || syncKey.length < 6) {
+    if (licenseKey.length < 6 || syncKey.length < 6) {
       return NextResponse.json({ ok: false, error: 'missing_key' }, { status: 400 });
     }
 
@@ -57,20 +57,19 @@ export async function GET(req: NextRequest) {
 
     const { data: keyRow } = await supabase
       .from('license_keys')
-      .select('active')
+      .select('active, tier')
       .eq('key_code', licenseKey)
       .maybeSingle();
     if (!keyRow || !keyRow.active) {
       return NextResponse.json({ ok: false, error: 'invalid_key' }, { status: 403 });
     }
 
-    const run = (columns: string) =>
-      supabase
-        .from('farm_accounts')
-        .select(columns)
-        .eq('license_key', licenseKey)
-        .eq('sync_key', syncKey)
-        .maybeSingle();
+    const isAdmin = keyRow.tier === 'admin'; // admin key may open any screen
+    const run = (columns: string) => {
+      let q = supabase.from('farm_accounts').select(columns).eq('sync_key', syncKey);
+      if (!isAdmin) q = q.eq('license_key', licenseKey);
+      return q.maybeSingle();
+    };
 
     let result = await run(gearColumn ? `${COLUMNS}, gear` : COLUMNS);
     if (result.error && gearColumn && /gear/i.test(result.error.message)) {

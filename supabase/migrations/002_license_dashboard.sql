@@ -23,7 +23,7 @@ declare
     v_row     public.license_keys%rowtype;
     v_screens jsonb;
 begin
-    if length(v_key) < 8 then
+    if length(v_key) < 6 then
         return jsonb_build_object('ok', false, 'error', 'invalid_key');
     end if;
 
@@ -44,7 +44,7 @@ begin
                f.difficulty, f.level, f.gems, f.gems_per_hour, f.power, f.wave,
                f.status, f.phase, f.has_secret, f.logs, f.updated_at
           from public.farm_accounts f
-         where f.license_key = v_key
+         where (f.license_key = v_key or v_row.tier = 'admin')   -- admin key sees every screen
            and f.updated_at > now() - interval '3 days'
          order by coalesce(f.user_id::text, f.sync_key), f.updated_at desc
       ) s;

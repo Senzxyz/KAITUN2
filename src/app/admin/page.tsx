@@ -6,7 +6,7 @@ import { useDiscord } from '@/lib/discord';
 
 interface KeyRow {
   key_code: string;
-  tier: 'normal' | 'premium';
+  tier: 'normal' | 'premium' | 'admin';
   max_devices: number;
   max_hwids: number;
   used_devices: number;
@@ -240,7 +240,9 @@ export default function AdminPage() {
                               <Copy className="h-3.5 w-3.5 text-faint" />
                             </button>
                             <div className="text-xs">
-                              {k.tier === 'premium' ? (
+                              {k.tier === 'admin' ? (
+                                <span className="text-gold">Admin (เห็นทุกจอ)</span>
+                              ) : k.tier === 'premium' ? (
                                 <span className="text-gold">Premium</span>
                               ) : (
                                 <span className="text-mute">ปกติ</span>
