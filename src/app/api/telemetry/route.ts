@@ -7,6 +7,11 @@ interface UnitInput {
   assetId?: string;
 }
 
+const int = (v: unknown) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? n : 0;
+};
+
 function formatUnitNames(units: unknown): string {
   if (!Array.isArray(units) || units.length === 0) return 'None';
   return units
@@ -55,16 +60,16 @@ export async function POST(req: NextRequest) {
       sub_mode: String(body.sub_mode || 'Infinity').slice(0, 32),
       stage_name: String(body.stage_name || '').slice(0, 64),
       difficulty: String(body.difficulty || '').slice(0, 32),
-      level: Number(body.level) || 0,
-      target_level: Number(body.target_level) || 55,
-      gems: Number(body.gems) || 0,
-      initial_gems: Number(body.initial_gems) || 0,
-      gems_per_hour: Number(body.gems_per_hour) || 0,
-      power: Number(body.power) || 0,
-      red_stars: Number(body.red_stars) || 0,
+      level: int(body.level),
+      target_level: int(body.target_level) || 55,
+      gems: int(body.gems),
+      initial_gems: int(body.initial_gems),
+      gems_per_hour: int(body.gems_per_hour),
+      power: int(body.power),
+      red_stars: int(body.red_stars),
       guild_name: String(body.guild_name || '').slice(0, 64),
       team_up: String(body.team_up || '').slice(0, 80),
-      wave: Number(body.wave) || 0,
+      wave: int(body.wave),
       status: String(body.status || 'Running').slice(0, 120),
       phase,
       has_secret: hasSecret,
@@ -192,7 +197,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true });
+    // tell the script when its key has a newer pushed config, so screens follow within one report
+    let cfgRev = 0;
+    if (licenseKey) {
+      const { data: cfg } = await supabase
+        .from('license_configs')
+        .select('rev')
+        .eq('license_key', licenseKey)
+        .maybeSingle();
+      cfgRev = Number(cfg?.rev) || 0;
+    }
+
+    return NextResponse.json({ ok: true, cfg_rev: cfgRev });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Server error';
     return NextResponse.json({ ok: false, error: msg }, { status: 500 });
