@@ -1,0 +1,372 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { Copy, Lock, Trash2, Unlock } from 'lucide-react';
+import { getSupabaseBrowser } from '@/lib/supabase-browser';
+
+// UI gate only; the API checks the same IDs on every request
+const OWNER_IDS = new Set(['1005357318281641994', '1487524009703903364']);
+
+interface Owner {
+  id: string;
+  name: string;
+  token: string;
+}
+
+interface KeyRow {
+  key_code: string;
+  tier: 'normal' | 'premium';
+  max_devices: number;
+  max_hwids: number;
+  used_devices: number;
+  active: boolean;
+  hwid: string | null;
+  hwids?: string[];
+  hwid_lock: boolean;
+  note: string;
+  created_at: string;
+}
+
+export default function AdminPage() {
+  const [owner, setOwner] = useState<Owner | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [keys, setKeys] = useState<KeyRow[]>([]);
+  const [note, setNote] = useState('');
+  const [maxDevices, setMaxDevices] = useState(10);
+  const [maxHwids, setMaxHwids] = useState(1);
+  const [hwidLock, setHwidLock] = useState(true);
+  const [query, setQuery] = useState('');
+  const [copied, setCopied] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const sb = getSupabaseBrowser();
+    if (!sb) {
+      setChecked(true);
+      return;
+    }
+    const sync = async () => {
+      const { data } = await sb.auth.getSession();
+      const u = data.session?.user;
+      if (u) {
+        const id = String(
+          u.user_metadata?.provider_id || u.identities?.find((i) => i.provider === 'discord')?.id || ''
+        );
+        setOwner({
+          id,
+          name: String(u.user_metadata?.custom_claims?.global_name || u.user_metadata?.full_name || 'Discord'),
+          token: data.session!.access_token,
+        });
+      } else {
+        setOwner(null);
+      }
+      setChecked(true);
+    };
+    sync();
+    const { data: sub } = sb.auth.onAuthStateChange(() => sync());
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  const isOwner = Boolean(owner && OWNER_IDS.has(owner.id));
+
+  const api = useCallback(
+    async (method: string, body?: unknown, qs = '') => {
+      if (!owner) return null;
+      const r = await fetch(`/api/admin/keys${qs}`, {
+        method,
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const d = await r.json();
+      if (!d.ok) setError(d.error || 'Error');
+      return d;
+    },
+    [owner]
+  );
+
+  const load = useCallback(async () => {
+    const d = await api('GET');
+    if (d?.ok) setKeys(d.keys || []);
+  }, [api]);
+
+  useEffect(() => {
+    if (isOwner) load();
+  }, [isOwner, load]);
+
+  const login = async () => {
+    const sb = getSupabaseBrowser();
+    if (!sb) return;
+    await sb.auth.signInWithOAuth({
+      provider: 'discord',
+      options: { redirectTo: `${window.location.origin}/admin` },
+    });
+  };
+
+  const logout = async () => {
+    await getSupabaseBrowser()?.auth.signOut();
+    setOwner(null);
+  };
+
+  const create = async (tier: 'normal' | 'premium') => {
+    setError('');
+    const d = await api('POST', {
+      tier,
+      note,
+      max_devices: tier === 'premium' ? -1 : Math.max(1, Number(maxDevices) || 10),
+      max_hwids: Number(maxHwids) === -1 ? -1 : Math.max(1, Number(maxHwids) || 1),
+      hwid_lock: hwidLock,
+    });
+    if (d?.ok) {
+      setNote('');
+      if (d.key?.key_code) copy(d.key.key_code);
+      load();
+    }
+  };
+
+  const patch = async (key: string, p: Record<string, unknown>) => {
+    setError('');
+    await api('PATCH', { key_code: key, ...p });
+    load();
+  };
+
+  const remove = async (key: string) => {
+    if (!window.confirm(`ลบคีย์ ${key}? ลบแล้วกู้คืนไม่ได้`)) return;
+    await api('DELETE', undefined, `?key=${encodeURIComponent(key)}`);
+    load();
+  };
+
+  const copy = (text: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(text);
+    setTimeout(() => setCopied(''), 1500);
+  };
+
+  const openScreens = (key: string) => {
+    try {
+      localStorage.setItem('senzy_license_key', key);
+    } catch {
+      // ignore
+    }
+    window.location.href = '/';
+  };
+
+  const shown = keys.filter((k) => {
+    const q = query.trim().toLowerCase();
+    return !q || k.key_code.toLowerCase().includes(q) || (k.note || '').toLowerCase().includes(q);
+  });
+
+  return (
+    <div className="min-h-screen">
+      <header className="border-b border-line">
+        <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3 sm:px-6">
+          <a href="/" className="flex items-center gap-2.5">
+            <img src="/logo.png" alt="" className="h-7 w-7 object-contain" />
+            <span className="font-pixel text-lg">SENZY</span>
+          </a>
+          <span className="text-sm text-mute">จัดการคีย์</span>
+          {owner && (
+            <div className="ml-auto flex items-center gap-3 text-sm">
+              <span className="text-mute">{owner.name}</span>
+              <button onClick={logout} className="rounded-md px-2.5 py-1 text-mute hover:bg-raised hover:text-ink">
+                ออกจากระบบ
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+        {!checked ? null : !owner ? (
+          <div className="max-w-sm">
+            <h1 className="text-xl font-semibold">เข้าสู่ระบบเจ้าของร้าน</h1>
+            <p className="mt-2 text-sm text-mute">ใช้บัญชี Discord ที่ได้รับสิทธิ์จัดการคีย์</p>
+            <button
+              onClick={login}
+              className="mt-5 rounded-md bg-[#5865F2] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110"
+            >
+              เข้าสู่ระบบด้วย Discord
+            </button>
+          </div>
+        ) : !isOwner ? (
+          <p className="text-mute">บัญชีนี้ไม่มีสิทธิ์จัดการคีย์</p>
+        ) : (
+          <>
+            <section className="rounded-lg border border-line p-5">
+              <h2 className="font-semibold">สร้างคีย์ใหม่</h2>
+              <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_140px_140px]">
+                <label className="text-sm text-mute">
+                  หมายเหตุ
+                  <input
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="ชื่อลูกค้า"
+                    className="mt-1.5 w-full rounded-md border border-line bg-panel px-3 py-2 text-ink placeholder:text-faint focus:border-gem focus:outline-none"
+                  />
+                </label>
+                <label className="text-sm text-mute">
+                  จอสูงสุด
+                  <input
+                    type="number"
+                    min={1}
+                    value={maxDevices}
+                    onChange={(e) => setMaxDevices(Number(e.target.value))}
+                    className="num mt-1.5 w-full rounded-md border border-line bg-panel px-3 py-2 text-ink focus:border-gem focus:outline-none"
+                  />
+                </label>
+                <label className="text-sm text-mute">
+                  เครื่อง (HWID)
+                  <input
+                    type="number"
+                    min={-1}
+                    value={maxHwids}
+                    onChange={(e) => setMaxHwids(Number(e.target.value))}
+                    title="-1 = ไม่จำกัด"
+                    className="num mt-1.5 w-full rounded-md border border-line bg-panel px-3 py-2 text-ink focus:border-gem focus:outline-none"
+                  />
+                </label>
+              </div>
+              <label className="mt-4 inline-flex items-center gap-2 text-sm text-mute">
+                <input type="checkbox" checked={hwidLock} onChange={(e) => setHwidLock(e.target.checked)} />
+                ล็อกคีย์กับเครื่อง (HWID)
+              </label>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <button
+                  onClick={() => create('normal')}
+                  className="rounded-md bg-gem px-4 py-2 text-sm font-semibold text-night hover:brightness-110"
+                >
+                  สร้างคีย์ปกติ ({maxDevices} จอ)
+                </button>
+                <button
+                  onClick={() => create('premium')}
+                  className="rounded-md border border-gold/60 px-4 py-2 text-sm font-semibold text-gold hover:bg-gold/10"
+                >
+                  สร้างคีย์ Premium (ไม่จำกัดจอ)
+                </button>
+              </div>
+              {error && <p className="mt-3 text-sm text-ember">{error}</p>}
+            </section>
+
+            <section className="mt-8">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-semibold">
+                  คีย์ทั้งหมด <span className="font-normal text-mute">({keys.length})</span>
+                </h2>
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="ค้นหาคีย์หรือชื่อลูกค้า"
+                  className="w-64 rounded-md border border-line bg-panel px-3 py-1.5 text-sm text-ink placeholder:text-faint focus:border-gem focus:outline-none"
+                />
+              </div>
+              <div className="overflow-x-auto rounded-lg border border-line">
+                <table className="w-full min-w-[760px] text-sm">
+                  <thead className="bg-panel text-left text-xs text-mute">
+                    <tr>
+                      <th className="py-2 pl-4 pr-2 font-medium">คีย์</th>
+                      <th className="px-2 py-2 font-medium">ลูกค้า</th>
+                      <th className="px-2 py-2 text-right font-medium">จอ</th>
+                      <th className="px-2 py-2 text-right font-medium">เครื่อง</th>
+                      <th className="py-2 pl-2 pr-4 text-right font-medium">จัดการ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((k) => {
+                      const hw = Array.isArray(k.hwids) ? k.hwids.length : k.hwid ? 1 : 0;
+                      return (
+                        <tr key={k.key_code} className={`border-t border-line ${k.active ? '' : 'opacity-50'}`}>
+                          <td className="py-2.5 pl-4 pr-2">
+                            <button
+                              onClick={() => copy(k.key_code)}
+                              className="num inline-flex items-center gap-1.5 text-ink hover:text-gem"
+                              title="คัดลอก"
+                            >
+                              {k.key_code}
+                              <Copy className="h-3.5 w-3.5 text-faint" />
+                            </button>
+                            <div className="text-xs">
+                              {k.tier === 'premium' ? (
+                                <span className="text-gold">Premium</span>
+                              ) : (
+                                <span className="text-mute">ปกติ</span>
+                              )}
+                              {!k.active && <span className="ml-2 text-ember">ปิดใช้งาน</span>}
+                              {copied === k.key_code && <span className="ml-2 text-leaf">คัดลอกแล้ว</span>}
+                            </div>
+                          </td>
+                          <td className="max-w-[200px] truncate px-2 py-2.5 text-mute">{k.note || '-'}</td>
+                          <td className="num px-2 py-2.5 text-right">
+                            {k.used_devices} / {k.max_devices < 0 ? '∞' : k.max_devices}
+                          </td>
+                          <td className="num px-2 py-2.5 text-right">
+                            {hw} / {k.max_hwids < 0 ? '∞' : k.max_hwids || 1}
+                          </td>
+                          <td className="py-2 pl-2 pr-4">
+                            <div className="flex flex-wrap justify-end gap-1.5 text-xs">
+                              <Act onClick={() => openScreens(k.key_code)}>ดูจอ</Act>
+                              <Act
+                                onClick={() => patch(k.key_code, { hwid_lock: !k.hwid_lock })}
+                                title={k.hwid_lock ? 'ล็อก HWID อยู่' : 'ไม่ล็อก HWID'}
+                              >
+                                {k.hwid_lock ? (
+                                  <Lock className="inline h-3 w-3 text-gold" />
+                                ) : (
+                                  <Unlock className="inline h-3 w-3" />
+                                )}
+                              </Act>
+                              <Act onClick={() => patch(k.key_code, { max_hwids: (k.max_hwids || 1) + 1 })}>
+                                +1 เครื่อง
+                              </Act>
+                              <Act onClick={() => patch(k.key_code, { reset_hwid: true })}>ล้างเครื่อง</Act>
+                              <Act onClick={() => patch(k.key_code, { reset_devices: true })}>ล้างจอ</Act>
+                              <Act onClick={() => patch(k.key_code, { active: !k.active })}>
+                                {k.active ? 'ปิด' : 'เปิด'}
+                              </Act>
+                              <button
+                                onClick={() => remove(k.key_code)}
+                                className="rounded px-2 py-1 text-ember hover:bg-ember/10"
+                                aria-label="ลบคีย์"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {shown.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-6 text-mute">
+                          ไม่มีคีย์
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function Act({
+  children,
+  onClick,
+  title,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  title?: string;
+}) {
+  return (
+    <button onClick={onClick} title={title} className="rounded border border-line px-2 py-1 text-mute hover:text-ink">
+      {children}
+    </button>
+  );
+}

@@ -1,1531 +1,1003 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Activity,
-  Bell,
-  CheckCircle2,
-  Copy,
-  Crown,
-  Eye,
-  Gem,
-  Globe,
-  KeyRound,
-  LayoutDashboard,
-  Lock,
-  LogIn,
-  LogOut,
-  Menu,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Settings,
-  Sparkles,
-  Trash2,
-  Unlock,
-  X,
-  XCircle,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, KeyRound, RefreshCw, X } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
+import {
+  GEAR_TONE,
+  GearItem,
+  Lang,
+  LogLine,
+  Screen,
+  ScreenDetail,
+  ScreensResponse,
+  UnitInfo,
+  activity,
+  ago,
+  compact,
+  fmt,
+  isOnline,
+  maskKey,
+  parseLogs,
+  screenHue,
+} from '@/lib/screens';
 
-interface UnitInfo {
-  id?: string;
-  name: string;
-  assetId?: string;
-  icon_url?: string;
-  count?: number;
-  rarity?: string;
-}
+const KEY_STORE = 'senzy_license_key';
+const LANG_STORE = 'senzy_lang';
+const POLL_MS = 30_000;
 
-interface GearItem {
-  n: string;
-  r: string;
-  g?: string;
-  q?: number;
-  l?: number;
-  at?: string;
-}
-
-interface GearInfo {
-  team?: { unit: string; items: GearItem[] }[];
-  best?: GearItem[];
-  drops?: GearItem[];
-  counts?: Record<string, number> | unknown[];
-  used?: number;
-  cap?: number;
-}
-
-const GEAR_COLOR: Record<string, string> = {
-  Common: 'border-zinc-500/40 bg-zinc-500/10 text-zinc-300',
-  Rare: 'border-sky-500/40 bg-sky-500/10 text-sky-200',
-  Epic: 'border-violet-500/40 bg-violet-500/10 text-violet-200',
-  Legendary: 'border-amber-400/40 bg-amber-500/10 text-amber-200',
-  Mythic: 'border-rose-500/40 bg-rose-500/10 text-rose-200',
-  Limited: 'border-cyan-400/40 bg-cyan-500/10 text-cyan-200',
-  Secret: 'border-fuchsia-400/50 bg-fuchsia-500/15 text-fuchsia-100',
-  Divine: 'border-yellow-300/50 bg-yellow-400/15 text-yellow-100',
-};
-
-function GearChip({ item }: { item: GearItem }) {
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] ${
-        GEAR_COLOR[item.r] || GEAR_COLOR.Common
-      }`}
-      title={`${item.r}${item.q != null ? ` • ${item.q}%` : ''}`}
-    >
-      <span className="font-medium">{item.n}</span>
-      {item.g ? <b className="text-white">{item.g}</b> : null}
-      {item.l ? <span className="text-white/70">+{item.l}</span> : null}
-    </span>
-  );
-}
-
-interface FarmAccount {
-  sync_key: string;
-  license_key: string | null;
-  username: string;
-  user_id: number | null;
-  place_id: number;
-  mode: string;
-  sub_mode: string;
-  stage_name: string;
-  difficulty: string;
-  level: number;
-  target_level: number;
-  gems: number;
-  initial_gems?: number;
-  gems_per_hour?: number;
-  power?: number;
-  red_stars?: number;
-  guild_name?: string;
-  team_up?: string;
-  wave: number;
-  status: string;
-  phase: 'in_progress' | 'completed' | 'failed';
-  has_secret: boolean;
-  secret_units: UnitInfo[];
-  mythic_units: UnitInfo[];
-  team: UnitInfo[];
-  logs: string[];
-  updated_at: string;
-  game_icon: string | null;
-  avatar_url: string | null;
-  gear?: GearInfo | null;
-}
-
-interface DiscordUser {
-  discordId: string;
-  username: string;
-  avatar: string | null;
-  accessToken: string;
-}
-
-interface LicenseKeyRow {
-  key_code: string;
-  tier: 'normal' | 'premium';
-  max_devices: number;
-  max_hwids: number;
-  used_devices: number;
-  active: boolean;
-  hwid: string | null;
-  hwids?: string[];
-  hwid_lock: boolean;
-  note: string;
-  created_at: string;
-}
-
-const OWNER_IDS = new Set(['1005357318281641994', '1487524009703903364']);
-
-const I18N = {
+const T = {
   th: {
-    brandSub: 'Farm & Key Panel',
-    navDashboard: 'แดชบอร์ดทั้งหมด',
-    navGems: 'ฟาร์มเพชร (Gems Farm)',
-    navSecret: 'ฟาร์มตัวลับ (Secret Hunt)',
-    navWebhook: 'ตั้งค่า Webhook',
-    navKeys: 'จัดการคีย์ (Manage Keys)',
-    navSettings: 'ตั้งค่าเว็บ',
-    signIn: 'เข้าสู่ระบบ Discord',
-    signOut: 'ออกจากระบบ',
-    roleOwner: 'owner',
-    roleMember: 'member',
-    refresh: 'รีเฟรช',
-    keyPlaceholder: 'วาง Sync Key ของไอดี (เช่น APL-WEJ2-TJTX)',
-    addKey: 'เพิ่มรหัส',
-    trackedKeys: 'รหัสที่ติดตามอยู่:',
-    totalAcc: 'ไอดีทั้งหมด',
-    inProgress: 'กำลังดำเนินการ',
-    completed: 'เสร็จสิ้นแล้ว',
-    secretFound: 'ได้ตัวลับ',
-    tabAll: 'ทั้งหมด',
-    tabInProg: 'กำลังดำเนินการ',
-    tabDone: 'เสร็จสิ้น',
-    tabSecret: 'ได้ตัวลับ',
-    emptyTitle: 'ยังไม่มีข้อมูลไอดีในหมวดนี้',
-    emptyDesc: 'รันสคริปต์ในเกม ใส่คีย์ SENZY ในตัวรัน แล้วนำ Sync Key (APL-...) มากรอกด้านบน',
-    farming: 'กำลังฟาร์ม',
-    done: 'เสร็จสิ้น',
-    failed: 'ไม่สำเร็จ',
-    secretYes: '✨ ได้ตัวลับแล้ว!',
-    secretNo: 'สถานะตัวลับ: ยังไม่ได้',
-    statusLabel: 'สถานะ:',
-    updated: 'อัปเดต:',
-    detailsBtn: 'รายละเอียดสด',
-    detailsTitle: 'รายละเอียดฟาร์มเรียลไทม์',
-    teamTitle: 'ทีมที่ใช้งานอยู่:',
-    rareTitle: 'ตัวลับ / ตัวระดับสูงในไอดี:',
-    noTeam: 'ยังไม่มีข้อมูลทีม',
-    noRare: 'ยังไม่มี Secret หรือ Mythic',
-    logsTitle: 'บันทึกการทำงานสด',
-    webhookTitle: 'ตั้งค่า Discord Webhook ส่วนตัว',
-    webhookDesc: 'แจ้งเตือนเข้า Discord พร้อมปิงคุณทันทีเมื่อไอดีที่ติดตามได้ตัวลับ (Secret/Divine)',
-    webhookLoginReq: 'กรุณาเข้าสู่ระบบ Discord ก่อนตั้งค่า Webhook',
-    webhookUrl: 'Discord Webhook URL',
-    discordUserId: 'Discord User ID (สำหรับปิง @คุณ)',
-    saveWebhook: 'บันทึก Webhook',
-    webhookSaved: 'บันทึก Webhook เรียบร้อยแล้ว!',
-    genNormal: 'สร้างคีย์ปกติ',
-    genPremium: 'สร้างคีย์พรีเมี่ยม (ไม่จำกัดจอ)',
-    notePlaceholder: 'หมายเหตุ (เช่น ชื่อลูกค้า)',
-    maxScreensLabel: 'จำนวนจอสูงสุด (Normal)',
-    maxHwidsLabel: 'จำนวนเครื่อง (HWID)',
-    hwidLockLabel: 'ล็อค HWID ต่อเครื่อง',
-    devices: 'จอ',
-    unlimited: 'ไม่จำกัดจอ',
-    resetHwid: 'รีเซ็ต HWID',
-    resetDev: 'ล้างจอ',
-    hwidUnbound: 'ยังไม่ผูกเครื่อง',
-    langTitle: 'ภาษาของเว็บไซต์ / Language',
+    gateTitle: 'ใส่คีย์ SENZY ของคุณ',
+    gateHelp: 'ใช้คีย์เดียวกับที่ใส่ในสคริปต์ ทุกจอที่รันด้วยคีย์นี้จะขึ้นให้เอง',
+    gateBtn: 'ดูจอ',
+    gateChecking: 'กำลังเช็คคีย์...',
+    errInvalid: 'ไม่พบคีย์นี้ ลองเช็คตัวอักษรอีกครั้ง',
+    errDisabled: 'คีย์นี้ถูกปิดใช้งาน ติดต่อผู้ขาย',
+    errNet: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง',
+    changeKey: 'เปลี่ยนคีย์',
+    notify: 'แจ้งเตือน Discord',
+    gemsTotal: 'เพชรรวมของจอที่ออนไลน์',
+    perHour: 'ต่อชั่วโมง',
+    online: 'จอออนไลน์',
+    secrets: 'จอที่ได้ตัวลับ',
+    screens: 'จอที่รันอยู่',
+    noScreens: 'ยังไม่มีจอที่รันอยู่',
+    noScreensHelp: 'เปิดสคริปต์ในเกมด้วยคีย์นี้ จอจะขึ้นที่นี่เองภายใน 2 นาที',
+    showOffline: (n: number) => `จอที่ออฟไลน์ ${n} จอ`,
+    hideOffline: 'ซ่อนจอที่ออฟไลน์',
+    colName: 'ไอดี',
+    colDoing: 'กำลังทำ',
+    colGems: 'เพชร',
+    colRate: 'ต่อชม.',
+    colSeen: 'ล่าสุด',
+    log: 'Log รวม',
+    allScreens: 'ทุกจอ',
+    noLog: 'ยังไม่มี log',
+    offline: 'ออฟไลน์',
+    level: 'เลเวล',
+    power: 'พลังทีม',
+    gems: 'เพชร',
+    rate: 'เพชร/ชม.',
+    wave: 'Wave',
+    redStars: 'ดาวแดง',
+    guild: 'กิลด์',
+    teamUp: 'Team-up',
+    team: 'ทีมที่ใช้',
+    gear: 'เกียร์',
+    gearTeam: 'ที่ทีมใส่อยู่',
+    gearDrops: 'ได้มาล่าสุด (ทองขึ้นไป)',
+    gearSpare: 'ของสำรองที่ดีที่สุด',
+    bag: 'กระเป๋า',
+    noGear: 'ยังไม่มีข้อมูลเกียร์ ต้องใช้สคริปต์เวอร์ชันล่าสุด',
+    pulls: 'สุ่มได้ (Mythic ขึ้นไป)',
+    noPulls: 'ยังไม่ได้ Mythic หรือตัวลับ',
+    secretGot: 'ได้ตัวลับแล้ว',
+    screenLog: 'Log ของจอนี้',
+    loading: 'กำลังโหลด...',
+    close: 'ปิด',
+    notifyTitle: 'แจ้งเตือนเมื่อได้ตัวลับ',
+    notifyHelp: 'ใส่ Webhook ของห้อง Discord เมื่อจอไหนได้ตัวลับ บอทจะส่งข้อความและแท็กคุณ',
+    webhook: 'Discord Webhook URL',
+    userId: 'Discord User ID ที่จะให้แท็ก',
+    save: 'บันทึก',
+    saved: 'บันทึกแล้ว',
+    saveFail: 'บันทึกไม่สำเร็จ',
+    refresh: 'โหลดใหม่',
+    admin: 'สำหรับเจ้าของร้าน',
   },
   en: {
-    brandSub: 'Farm & Key Panel',
-    navDashboard: 'All Accounts',
-    navGems: 'Gems Farm',
-    navSecret: 'Secret Hunt',
-    navWebhook: 'Webhook',
-    navKeys: 'Manage Keys',
-    navSettings: 'Settings',
-    signIn: 'Login Discord',
-    signOut: 'Sign Out',
-    roleOwner: 'owner',
-    roleMember: 'member',
-    refresh: 'Refresh',
-    keyPlaceholder: 'Paste Account Sync Key (e.g. APL-WEJ2-TJTX)',
-    addKey: 'Add Key',
-    trackedKeys: 'Tracked Keys:',
-    totalAcc: 'Total Accounts',
-    inProgress: 'In Progress',
-    completed: 'Completed',
-    secretFound: 'Secret Found',
-    tabAll: 'All',
-    tabInProg: 'In Progress',
-    tabDone: 'Completed',
-    tabSecret: 'Secret Found',
-    emptyTitle: 'No accounts in this tab yet',
-    emptyDesc: 'Run the script in Roblox, verify your SENZY key in-game, then paste the Sync Key (APL-...) above',
-    farming: 'Farming',
-    done: 'Completed',
-    failed: 'Failed',
-    secretYes: '✨ Secret Obtained!',
-    secretNo: 'Secret Status: Not Yet',
-    statusLabel: 'Status:',
-    updated: 'Updated:',
-    detailsBtn: 'Live Details',
-    detailsTitle: 'Live Farm Details',
-    teamTitle: 'Active Team:',
-    rareTitle: 'Secret / High-Tier Units:',
-    noTeam: 'No team data yet',
-    noRare: 'No Secret or Mythic units yet',
-    logsTitle: 'Live Activity Logs',
-    webhookTitle: 'Personal Discord Webhook',
-    webhookDesc: 'Get pinged on Discord immediately when any of your tracked accounts obtains a Secret unit',
-    webhookLoginReq: 'Please sign in with Discord to configure your Webhook',
-    webhookUrl: 'Discord Webhook URL',
-    discordUserId: 'Discord User ID (to @ping you)',
-    saveWebhook: 'Save Webhook',
-    webhookSaved: 'Webhook settings saved!',
-    genNormal: 'Create Normal Key',
-    genPremium: 'Create Premium Key (Unlimited)',
-    notePlaceholder: 'Note (e.g. customer name)',
-    maxScreensLabel: 'Max Screens (Normal)',
-    maxHwidsLabel: 'Max PCs (HWID)',
-    hwidLockLabel: 'Lock HWID per PC',
-    devices: 'Screens',
-    unlimited: 'Unlimited',
-    resetHwid: 'Reset HWID',
-    resetDev: 'Reset Screens',
-    hwidUnbound: 'Unbound',
-    langTitle: 'Website Language / ภาษาของเว็บไซต์',
+    gateTitle: 'Enter your SENZY key',
+    gateHelp: 'Use the same key you put in the script. Every screen running with it shows up here.',
+    gateBtn: 'Show screens',
+    gateChecking: 'Checking key...',
+    errInvalid: 'Key not found. Check the letters and try again.',
+    errDisabled: 'This key is disabled. Contact the seller.',
+    errNet: "Can't reach the server. Try again.",
+    changeKey: 'Change key',
+    notify: 'Discord alerts',
+    gemsTotal: 'Gems across online screens',
+    perHour: 'per hour',
+    online: 'Screens online',
+    secrets: 'Screens with a secret',
+    screens: 'Running screens',
+    noScreens: 'No screens running yet',
+    noScreensHelp: 'Start the script in game with this key. Screens appear here within 2 minutes.',
+    showOffline: (n: number) => `${n} offline screen${n === 1 ? '' : 's'}`,
+    hideOffline: 'Hide offline screens',
+    colName: 'Account',
+    colDoing: 'Doing',
+    colGems: 'Gems',
+    colRate: 'Per hr',
+    colSeen: 'Seen',
+    log: 'Shared log',
+    allScreens: 'All screens',
+    noLog: 'No log yet',
+    offline: 'Offline',
+    level: 'Level',
+    power: 'Team power',
+    gems: 'Gems',
+    rate: 'Gems/hr',
+    wave: 'Wave',
+    redStars: 'Red stars',
+    guild: 'Guild',
+    teamUp: 'Team-up',
+    team: 'Team',
+    gear: 'Gear',
+    gearTeam: 'Worn by the team',
+    gearDrops: 'Recent drops (Legendary+)',
+    gearSpare: 'Best spare pieces',
+    bag: 'Bag',
+    noGear: 'No gear data yet. Needs the latest script.',
+    pulls: 'Pulled (Mythic+)',
+    noPulls: 'No Mythic or secret yet',
+    secretGot: 'Secret obtained',
+    screenLog: 'This screen’s log',
+    loading: 'Loading...',
+    close: 'Close',
+    notifyTitle: 'Alert me when a secret drops',
+    notifyHelp: 'Paste a Discord channel webhook. When any screen gets a secret, the bot posts there and tags you.',
+    webhook: 'Discord Webhook URL',
+    userId: 'Discord User ID to tag',
+    save: 'Save',
+    saved: 'Saved',
+    saveFail: 'Could not save',
+    refresh: 'Reload',
+    admin: 'Shop owner',
   },
 };
+type Dict = (typeof T)['th'];
 
-const KEY_COLORS = [
-  'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40',
-  'bg-violet-500/20 text-violet-300 border-violet-500/40',
-  'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
-  'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-  'bg-amber-500/20 text-amber-300 border-amber-500/40',
-  'bg-rose-500/20 text-rose-300 border-rose-500/40',
-];
-
-function getKeyColor(key: string) {
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) {
-    hash = key.charCodeAt(i) + ((hash << 5) - hash);
+async function loadScreens(key: string): Promise<ScreensResponse> {
+  const sb = getSupabaseBrowser();
+  if (sb) {
+    const { data, error } = await sb.rpc('dashboard_screens', { p_key: key });
+    if (error) throw new Error(error.message);
+    return data as ScreensResponse;
   }
-  return KEY_COLORS[Math.abs(hash) % KEY_COLORS.length];
+  const res = await fetch('/api/screens', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key }),
+    cache: 'no-store',
+  });
+  return (await res.json()) as ScreensResponse;
 }
 
-function isOnline(updatedAt: string) {
-  return Date.now() - new Date(updatedAt).getTime() < 20000;
-}
-
-function formatTimeAgo(updatedAt: string, lang: 'th' | 'en') {
-  const diff = Math.max(0, Math.floor((Date.now() - new Date(updatedAt).getTime()) / 1000));
-  if (lang === 'en') {
-    if (diff < 10) return 'just now';
-    if (diff < 60) return `${diff}s ago`;
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    return `${Math.floor(diff / 3600)}h ago`;
-  }
-  if (diff < 10) return 'เมื่อสักครู่';
-  if (diff < 60) return `${diff} วิที่แล้ว`;
-  if (diff < 3600) return `${Math.floor(diff / 60)} นาทีที่แล้ว`;
-  return `${Math.floor(diff / 3600)} ชม.ที่แล้ว`;
-}
-
-function UnitBadge({ unit, highlight }: { unit: UnitInfo; highlight?: boolean }) {
-  return (
-    <div
-      className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-xs ${
-        highlight
-          ? 'border-amber-400/40 bg-amber-500/15 font-semibold text-amber-200'
-          : 'border-violet-500/30 bg-violet-500/15 text-violet-200'
-      }`}
-    >
-      {unit.icon_url ? (
-        <img
-          src={unit.icon_url}
-          alt={unit.name}
-          className="h-5 w-5 rounded-md border border-white/15 object-cover"
-        />
-      ) : (
-        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-white/10 text-[10px]">
-          ★
-        </span>
-      )}
-      <span className="max-w-[120px] truncate">{unit.name}</span>
-      {typeof unit.count === 'number' && unit.count >= 1 && (
-        <span className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-          x{unit.count}
-        </span>
-      )}
-    </div>
-  );
-}
-
-export default function DashboardPage() {
-  const [lang, setLang] = useState<'th' | 'en'>('th');
-  const t = I18N[lang];
-
-  const [section, setSection] = useState<
-    'dashboard' | 'gems' | 'secret' | 'webhook' | 'keys' | 'settings'
-  >('dashboard');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  const [keys, setKeys] = useState<string[]>([]);
-  const [keyInput, setKeyInput] = useState('');
-  const [accounts, setAccounts] = useState<FarmAccount[]>([]);
-  const [tab, setTab] = useState<'all' | 'in_progress' | 'completed' | 'secret'>('all');
-  const [liveAccountKey, setLiveAccountKey] = useState<string | null>(null);
+export default function Page() {
+  const [lang, setLang] = useState<Lang>('th');
+  const t = T[lang];
+  const [ready, setReady] = useState(false);
+  const [licenseKey, setLicenseKey] = useState('');
+  const [resp, setResp] = useState<ScreensResponse | null>(null);
+  const [clockOffset, setClockOffset] = useState(0);
+  const [tick, setTick] = useState(Date.now());
   const [loading, setLoading] = useState(false);
-
-  // Supabase Discord Auth
-  const [discordUser, setDiscordUser] = useState<DiscordUser | null>(null);
-
-  // User Webhook
-  const [webhookUrl, setWebhookUrl] = useState('');
-  const [discordUserId, setDiscordUserId] = useState('');
-  const [webhookMsg, setWebhookMsg] = useState('');
-
-  // Admin Key Management
-  const [adminKeys, setAdminKeys] = useState<LicenseKeyRow[]>([]);
-  const [keyNote, setKeyNote] = useState('');
-  const [normalMaxDevices, setNormalMaxDevices] = useState(10);
-  const [maxHwidsInput, setMaxHwidsInput] = useState(1);
-  const [hwidLockNew, setHwidLockNew] = useState(true);
-
-  const isOwner = useMemo(
-    () => Boolean(discordUser && OWNER_IDS.has(discordUser.discordId)),
-    [discordUser]
-  );
+  const [showOffline, setShowOffline] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [notifyOpen, setNotifyOpen] = useState(false);
 
   useEffect(() => {
     try {
-      const savedLang = localStorage.getItem('apl_lang');
-      if (savedLang === 'en' || savedLang === 'th') setLang(savedLang);
-      const saved = localStorage.getItem('apl_sync_keys');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) setKeys(parsed);
-      }
+      const k = localStorage.getItem(KEY_STORE);
+      if (k) setLicenseKey(k);
+      const l = localStorage.getItem(LANG_STORE);
+      if (l === 'th' || l === 'en') setLang(l);
     } catch {
-      // ignore
+      // storage blocked: the page still works, it just won't remember
     }
-
-    const sb = getSupabaseBrowser();
-    if (!sb) return;
-
-    const syncSession = async () => {
-      const { data } = await sb.auth.getSession();
-      const sess = data.session;
-      if (sess?.user) {
-        const u = sess.user;
-        const dId = String(
-          u.user_metadata?.provider_id ||
-            u.identities?.find((i) => i.provider === 'discord')?.id ||
-            ''
-        );
-        const dName = String(
-          u.user_metadata?.custom_claims?.global_name ||
-            u.user_metadata?.full_name ||
-            u.user_metadata?.name ||
-            'Discord User'
-        );
-        setDiscordUser({
-          discordId: dId,
-          username: dName,
-          avatar: u.user_metadata?.avatar_url || null,
-          accessToken: sess.access_token,
-        });
-      } else {
-        setDiscordUser(null);
-      }
-    };
-
-    syncSession();
-    const { data: sub } = sb.auth.onAuthStateChange(() => {
-      syncSession();
-    });
-    return () => sub.subscription.unsubscribe();
+    setReady(true);
   }, []);
 
   useEffect(() => {
     try {
-      localStorage.setItem('apl_sync_keys', JSON.stringify(keys));
-      localStorage.setItem('apl_lang', lang);
+      localStorage.setItem(LANG_STORE, lang);
     } catch {
       // ignore
     }
-  }, [keys, lang]);
+  }, [lang]);
 
-  // Load user's saved webhook when logged in
-  useEffect(() => {
-    if (!discordUser) return;
-    fetch('/api/user/webhook', {
-      headers: { Authorization: `Bearer ${discordUser.accessToken}` },
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.ok && d.webhook) {
-          setWebhookUrl(d.webhook.webhook_url || '');
-          setDiscordUserId(d.webhook.discord_user_id || discordUser.discordId);
-          if (Array.isArray(d.webhook.sync_keys) && d.webhook.sync_keys.length > 0) {
-            setKeys((prev) => Array.from(new Set([...prev, ...d.webhook.sync_keys])));
+  const refresh = useCallback(
+    async (key: string) => {
+      if (!key) return;
+      setLoading(true);
+      try {
+        const data = await loadScreens(key);
+        if (!data.ok && (data.error === 'invalid_key' || data.error === 'disabled')) {
+          // key was deleted or disabled since last visit: back to the key screen
+          try {
+            localStorage.removeItem(KEY_STORE);
+          } catch {
+            // ignore
           }
+          setLicenseKey('');
+          setResp(null);
+          return;
         }
-      })
-      .catch(() => {});
-  }, [discordUser]);
-
-  const fetchAccounts = async (showSpinner = false) => {
-    if (keys.length === 0) {
-      setAccounts([]);
-      return;
-    }
-    if (showSpinner) setLoading(true);
-    try {
-      const params = new URLSearchParams({ keys: keys.join(',') });
-      const res = await fetch(`/api/accounts?${params.toString()}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (data.ok && Array.isArray(data.accounts)) {
-        setAccounts(data.accounts);
+        setResp(data);
+        if (data.now) setClockOffset(new Date(data.now).getTime() - Date.now());
+      } catch {
+        // keep the last good data on screen
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      // ignore
-    } finally {
-      if (showSpinner) setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchAccounts(true);
-    // the script reports every 60s, so polling faster only burns Vercel CPU.
-    // Paused while the tab is hidden, refreshed right away when it comes back.
-    const id = setInterval(() => {
-      if (document.visibilityState === 'visible') fetchAccounts(false);
-    }, 30000);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') fetchAccounts(false);
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [keys]);
-
-  const loadAdminKeys = async () => {
-    if (!discordUser || !isOwner) return;
-    const res = await fetch('/api/admin/keys', {
-      cache: 'no-store',
-      headers: { Authorization: `Bearer ${discordUser.accessToken}` },
-    });
-    const data = await res.json();
-    if (data.ok) setAdminKeys(data.keys || []);
-  };
-
-  useEffect(() => {
-    if (section === 'keys' && isOwner) {
-      loadAdminKeys();
-    }
-  }, [section, isOwner]);
-
-  const handleDiscordLogin = async () => {
-    const sb = getSupabaseBrowser();
-    if (!sb) return;
-    await sb.auth.signInWithOAuth({
-      provider: 'discord',
-      options: { redirectTo: window.location.origin },
-    });
-  };
-
-  const handleDiscordLogout = async () => {
-    const sb = getSupabaseBrowser();
-    if (!sb) return;
-    await sb.auth.signOut();
-    setDiscordUser(null);
-    if (section === 'keys') setSection('dashboard');
-  };
-
-  const handleGenerateKey = async (tier: 'normal' | 'premium') => {
-    if (!discordUser) return;
-    const res = await fetch('/api/admin/keys', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${discordUser.accessToken}`,
-      },
-      body: JSON.stringify({
-        tier,
-        note: keyNote,
-        max_devices: tier === 'premium' ? -1 : Math.max(1, Number(normalMaxDevices) || 10),
-        max_hwids: Number(maxHwidsInput) === -1 ? -1 : Math.max(1, Number(maxHwidsInput) || 1),
-        hwid_lock: hwidLockNew,
-      }),
-    });
-    const data = await res.json();
-    if (data.ok) {
-      setKeyNote('');
-      loadAdminKeys();
-    }
-  };
-
-  const handlePatchKey = async (keyCode: string, patch: Record<string, unknown>) => {
-    if (!discordUser) return;
-    await fetch('/api/admin/keys', {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${discordUser.accessToken}`,
-      },
-      body: JSON.stringify({ key_code: keyCode, ...patch }),
-    });
-    loadAdminKeys();
-  };
-
-  const handleDeleteAdminKey = async (keyCode: string) => {
-    if (!discordUser) return;
-    await fetch(`/api/admin/keys?key=${encodeURIComponent(keyCode)}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${discordUser.accessToken}` },
-    });
-    loadAdminKeys();
-  };
-
-  const saveUserWebhook = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!discordUser) return;
-    setWebhookMsg('');
-    const res = await fetch('/api/user/webhook', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${discordUser.accessToken}`,
-      },
-      body: JSON.stringify({
-        webhook_url: webhookUrl,
-        discord_user_id: discordUserId || discordUser.discordId,
-        sync_keys: keys,
-      }),
-    });
-    const data = await res.json();
-    if (data.ok) setWebhookMsg(t.webhookSaved);
-  };
-
-  const handleAddKey = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parts = keyInput
-      .split(/[\s,]+/)
-      .map((s) => s.trim().toUpperCase())
-      .filter((s) => s.length >= 6 && !s.startsWith('SENZY-'));
-    if (parts.length === 0) return;
-    const nextKeys = Array.from(new Set([...keys, ...parts]));
-    setKeys(nextKeys);
-    setKeyInput('');
-    if (discordUser && webhookUrl) {
-      fetch('/api/user/webhook', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${discordUser.accessToken}`,
-        },
-        body: JSON.stringify({
-          webhook_url: webhookUrl,
-          discord_user_id: discordUserId || discordUser.discordId,
-          sync_keys: nextKeys,
-        }),
-      }).catch(() => {});
-    }
-  };
-
-  const removeKey = (k: string) => {
-    setKeys((prev) => prev.filter((item) => item !== k));
-    if (liveAccountKey === k) setLiveAccountKey(null);
-  };
-
-  const sectionAccounts = useMemo(() => {
-    if (section === 'gems') {
-      return accounts.filter((a) => a.mode === 'GemsFarm' || a.mode === 'GemsOnly' || a.mode === 'Kaitun');
-    }
-    if (section === 'secret') {
-      return accounts.filter((a) => a.mode === 'SecretHunt');
-    }
-    return accounts;
-  }, [accounts, section]);
-
-  const stats = useMemo(() => {
-    const inProg = sectionAccounts.filter((a) => a.phase === 'in_progress').length;
-    const comp = sectionAccounts.filter((a) => a.phase === 'completed' || a.phase === 'failed').length;
-    const secrets = sectionAccounts.filter((a) => a.has_secret).length;
-    return { total: sectionAccounts.length, inProg, comp, secrets };
-  }, [sectionAccounts]);
-
-  const filtered = useMemo(() => {
-    if (tab === 'in_progress') return sectionAccounts.filter((a) => a.phase === 'in_progress');
-    if (tab === 'completed') return sectionAccounts.filter((a) => a.phase === 'completed' || a.phase === 'failed');
-    if (tab === 'secret') return sectionAccounts.filter((a) => a.has_secret);
-    return sectionAccounts;
-  }, [sectionAccounts, tab]);
-
-  const liveAccount = useMemo(
-    () => accounts.find((a) => a.sync_key === liveAccountKey) || null,
-    [accounts, liveAccountKey]
+    },
+    []
   );
 
-  const navItems: Array<{
-    id: 'dashboard' | 'gems' | 'secret' | 'webhook' | 'keys' | 'settings';
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
-    { id: 'gems', label: t.navGems, icon: Gem },
-    { id: 'secret', label: t.navSecret, icon: Sparkles },
-    { id: 'webhook', label: t.navWebhook, icon: Bell },
-    ...(isOwner ? [{ id: 'keys' as const, label: t.navKeys, icon: KeyRound }] : []),
-    { id: 'settings', label: t.navSettings, icon: Settings },
-  ];
+  useEffect(() => {
+    if (!licenseKey) return;
+    refresh(licenseKey);
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh(licenseKey);
+    }, POLL_MS);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refresh(licenseKey);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [licenseKey, refresh]);
 
-  const SidebarContent = () => (
-    <div className="flex h-full flex-col justify-between bg-[#0c0a14] p-4">
-      <div>
-        {/* Brand */}
-        <div className="mb-6 flex items-center gap-3 px-2">
-          <img
-            src="/logo.png"
-            alt="SENZY"
-            className="h-9 w-9 shrink-0 rounded-xl border border-fuchsia-500/30 bg-black/50 object-contain p-0.5 shadow-lg shadow-fuchsia-500/20"
-          />
-          <div>
-            <div className="text-sm font-bold tracking-wide text-white">SENZY</div>
-            <div className="text-[11px] text-zinc-500">{t.brandSub}</div>
+  // re-render "x min ago" and online state without hitting the server
+  useEffect(() => {
+    const id = setInterval(() => setTick(Date.now()), 15_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const nowMs = tick + clockOffset;
+  const screens = resp?.screens || [];
+  const online = useMemo(() => screens.filter((s) => isOnline(s, nowMs)), [screens, nowMs]);
+  const offline = useMemo(() => screens.filter((s) => !isOnline(s, nowMs)), [screens, nowMs]);
+
+  if (!ready) return <div className="min-h-screen bg-night" />;
+
+  if (!licenseKey) {
+    return (
+      <KeyGate
+        t={t}
+        lang={lang}
+        setLang={setLang}
+        onOk={(k, data) => {
+          try {
+            localStorage.setItem(KEY_STORE, k);
+          } catch {
+            // ignore
+          }
+          setResp(data);
+          if (data.now) setClockOffset(new Date(data.now).getTime() - Date.now());
+          setLicenseKey(k);
+        }}
+      />
+    );
+  }
+
+  const totalGems = online.reduce((a, s) => a + (Number(s.gems) || 0), 0);
+  const totalRate = online.reduce((a, s) => a + (Number(s.gems_per_hour) || 0), 0);
+  const secretCount = screens.filter((s) => s.has_secret).length;
+  const maxDevices = resp?.max_devices ?? 0;
+  const selectedScreen = screens.find((s) => s.sync_key === selected) || null;
+
+  return (
+    <div className="min-h-screen">
+      <header className="border-b border-line">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <img src="/logo.png" alt="" className="h-7 w-7 object-contain" />
+            <span className="font-pixel text-lg text-ink">SENZY</span>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2 text-sm">
+            <span className="hidden rounded-md border border-line px-2.5 py-1 text-mute sm:inline" title={licenseKey}>
+              <KeyRound className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px" />
+              {maskKey(licenseKey)}
+              {resp?.tier === 'premium' && <span className="ml-2 text-gold">Premium</span>}
+            </span>
+            <button
+              onClick={() => setNotifyOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-mute hover:bg-raised hover:text-ink"
+            >
+              <Bell className="h-4 w-4" />
+              <span className="hidden sm:inline">{t.notify}</span>
+            </button>
+            <button
+              onClick={() => {
+                try {
+                  localStorage.removeItem(KEY_STORE);
+                } catch {
+                  // ignore
+                }
+                setLicenseKey('');
+                setResp(null);
+                setSelected(null);
+              }}
+              className="rounded-md px-2.5 py-1 text-mute hover:bg-raised hover:text-ink"
+            >
+              {t.changeKey}
+            </button>
+            <LangSwitch lang={lang} setLang={setLang} />
           </div>
         </div>
+      </header>
 
-        {/* Nav Links */}
-        <nav className="space-y-1.5">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  setSection(item.id);
-                  setMobileMenuOpen(false);
-                }}
-                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
-                  active
-                    ? 'border border-fuchsia-500/40 bg-fuchsia-500/10 text-white shadow-sm'
-                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
-                }`}
-              >
-                <Icon className={`h-4 w-4 ${active ? 'text-fuchsia-300' : 'text-zinc-500'}`} />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Bottom User Card (matching Image 2) */}
-      <div className="border-t border-white/10 pt-4">
-        {discordUser ? (
-          <div className="space-y-2.5 px-1">
-            <div className="flex items-center gap-2.5">
-              {discordUser.avatar ? (
-                <img
-                  src={discordUser.avatar}
-                  alt={discordUser.username}
-                  className="h-8 w-8 rounded-full border border-white/15"
-                />
-              ) : (
-                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-fuchsia-500/20 text-xs font-bold text-fuchsia-300">
-                  {discordUser.username[0]}
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-white">
-                  {discordUser.username}
-                </div>
-                <span className="inline-block rounded-full border border-fuchsia-500/30 bg-fuchsia-500/15 px-2 py-0.5 text-[10px] font-medium text-fuchsia-300">
-                  {isOwner ? t.roleOwner : t.roleMember}
-                </span>
-              </div>
-            </div>
-            <button
-              onClick={handleDiscordLogout}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-400 transition hover:bg-rose-500/10"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              {t.signOut}
-            </button>
+      <main className="mx-auto max-w-[1400px] px-4 pb-16 sm:px-6">
+        {/* the one loud thing on the page: total gems, in the game's own pixel type */}
+        <section className="flex flex-wrap items-end justify-between gap-6 border-b border-line py-8">
+          <div>
+            <div className="font-pixel num text-5xl leading-none text-gem sm:text-6xl">{fmt(totalGems)}</div>
+            <div className="mt-3 text-sm text-mute">{t.gemsTotal}</div>
           </div>
-        ) : (
+          <dl className="flex flex-wrap gap-x-10 gap-y-3 text-sm">
+            <Stat label={t.perHour} value={`+${fmt(totalRate)}`} tone="text-leaf" />
+            <Stat
+              label={t.online}
+              value={maxDevices > 0 ? `${online.length} / ${maxDevices}` : String(online.length)}
+            />
+            {secretCount > 0 && <Stat label={t.secrets} value={String(secretCount)} tone="text-gold" />}
+            <div className="flex items-end">
+              <button
+                onClick={() => refresh(licenseKey)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 text-mute hover:text-ink"
+                aria-label={t.refresh}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                {t.refresh}
+              </button>
+            </div>
+          </dl>
+        </section>
+
+        <div className="grid gap-8 pt-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+          <section aria-label={t.screens}>
+            <h2 className="mb-3 text-base font-semibold text-ink">
+              {t.screens} <span className="font-normal text-mute">({online.length})</span>
+            </h2>
+
+            {online.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-line px-5 py-10">
+                <p className="font-medium text-ink">{t.noScreens}</p>
+                <p className="mt-1 text-sm text-mute">{t.noScreensHelp}</p>
+              </div>
+            ) : (
+              <ScreenTable t={t} lang={lang} rows={online} nowMs={nowMs} onOpen={setSelected} selected={selected} />
+            )}
+
+            {offline.length > 0 && (
+              <div className="mt-4">
+                <button
+                  onClick={() => setShowOffline((v) => !v)}
+                  className="text-sm text-mute underline decoration-line underline-offset-4 hover:text-ink"
+                >
+                  {showOffline ? t.hideOffline : t.showOffline(offline.length)}
+                </button>
+                {showOffline && (
+                  <div className="mt-3 opacity-70">
+                    <ScreenTable
+                      t={t}
+                      lang={lang}
+                      rows={offline}
+                      nowMs={nowMs}
+                      onOpen={setSelected}
+                      selected={selected}
+                      dim
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          <SharedLog t={t} screens={showOffline ? screens : online} />
+        </div>
+
+        <footer className="mt-16 text-xs text-faint">
+          <a href="/admin" className="hover:text-mute">
+            {t.admin}
+          </a>
+        </footer>
+      </main>
+
+      {selectedScreen && (
+        <DetailPanel
+          t={t}
+          lang={lang}
+          licenseKey={licenseKey}
+          screen={selectedScreen}
+          nowMs={nowMs}
+          onClose={() => setSelected(null)}
+        />
+      )}
+
+      {notifyOpen && <NotifyDialog t={t} licenseKey={licenseKey} onClose={() => setNotifyOpen(false)} />}
+    </div>
+  );
+}
+
+function LangSwitch({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
+  return (
+    <div className="inline-flex rounded-md border border-line p-0.5 text-xs">
+      {(['th', 'en'] as Lang[]).map((l) => (
+        <button
+          key={l}
+          onClick={() => setLang(l)}
+          aria-pressed={lang === l}
+          className={`rounded px-2 py-0.5 ${lang === l ? 'bg-raised text-ink' : 'text-mute hover:text-ink'}`}
+        >
+          {l === 'th' ? 'ไทย' : 'EN'}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Stat({ label, value, tone = 'text-ink' }: { label: string; value: string; tone?: string }) {
+  return (
+    <div>
+      <dt className="text-mute">{label}</dt>
+      <dd className={`num mt-0.5 text-xl font-semibold ${tone}`}>{value}</dd>
+    </div>
+  );
+}
+
+function KeyGate({
+  t,
+  lang,
+  setLang,
+  onOk,
+}: {
+  t: Dict;
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  onOk: (key: string, data: ScreensResponse) => void;
+}) {
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const k = value.trim().toUpperCase();
+    if (k.length < 8) {
+      setErr(t.errInvalid);
+      return;
+    }
+    setBusy(true);
+    setErr('');
+    try {
+      const data = await loadScreens(k);
+      if (data.ok) onOk(k, data);
+      else setErr(data.error === 'disabled' ? t.errDisabled : t.errInvalid);
+    } catch {
+      setErr(t.errNet);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <div className="flex items-center justify-between px-4 py-3 sm:px-6">
+        <div className="flex items-center gap-2.5">
+          <img src="/logo.png" alt="" className="h-7 w-7 object-contain" />
+          <span className="font-pixel text-lg">SENZY</span>
+        </div>
+        <LangSwitch lang={lang} setLang={setLang} />
+      </div>
+      <div className="flex flex-1 items-center px-4 pb-24 sm:px-6">
+        <form onSubmit={submit} className="mx-auto w-full max-w-md">
+          <h1 className="text-2xl font-semibold text-ink">{t.gateTitle}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-mute">{t.gateHelp}</p>
+          <label htmlFor="key" className="sr-only">
+            SENZY key
+          </label>
+          <input
+            id="key"
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="SENZY-NORM-XXXX-XXXX"
+            className="num mt-6 w-full rounded-md border border-line bg-panel px-3.5 py-3 text-base uppercase tracking-wide text-ink placeholder:normal-case placeholder:text-faint focus:border-gem focus:outline-none"
+          />
+          {err && (
+            <p role="alert" className="mt-2 text-sm text-ember">
+              {err}
+            </p>
+          )}
           <button
-            onClick={handleDiscordLogin}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/15 py-2.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
+            type="submit"
+            disabled={busy}
+            className="mt-4 w-full rounded-md bg-gem px-4 py-3 font-semibold text-night hover:brightness-110 disabled:opacity-60"
           >
-            <LogIn className="h-4 w-4" />
-            {t.signIn}
+            {busy ? t.gateChecking : t.gateBtn}
           </button>
-        )}
+        </form>
       </div>
     </div>
   );
+}
+
+function ScreenTable({
+  t,
+  lang,
+  rows,
+  nowMs,
+  onOpen,
+  selected,
+  dim,
+}: {
+  t: Dict;
+  lang: Lang;
+  rows: Screen[];
+  nowMs: number;
+  onOpen: (k: string) => void;
+  selected: string | null;
+  dim?: boolean;
+}) {
+  return (
+    <div className="overflow-hidden rounded-lg border border-line">
+      <table className="w-full text-sm">
+        <thead className="hidden bg-panel text-left text-xs text-mute sm:table-header-group">
+          <tr>
+            <th className="py-2 pl-4 pr-2 font-medium">{t.colName}</th>
+            <th className="px-2 py-2 font-medium">{t.colDoing}</th>
+            <th className="px-2 py-2 text-right font-medium">{t.colGems}</th>
+            <th className="px-2 py-2 text-right font-medium">{t.colRate}</th>
+            <th className="py-2 pl-2 pr-4 text-right font-medium">{t.colSeen}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((s) => {
+            const a = activity(s, lang);
+            const isSel = selected === s.sync_key;
+            return (
+              <tr
+                key={s.sync_key}
+                tabIndex={0}
+                onClick={() => onOpen(s.sync_key)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpen(s.sync_key);
+                  }
+                }}
+                className={`cursor-pointer border-t border-line first:border-t-0 sm:first:border-t ${
+                  isSel ? 'bg-raised' : 'hover:bg-panel'
+                }`}
+              >
+                <td className="py-2.5 pl-4 pr-2 align-top">
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden
+                      className={`h-2 w-2 shrink-0 rounded-full ${dim ? 'bg-faint' : 'bg-leaf'}`}
+                    />
+                    <span className="truncate font-medium text-ink">{s.username}</span>
+                    {s.has_secret && (
+                      <span className="text-xs font-medium text-gold" title={t.secretGot}>
+                        ★
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 pl-4 text-xs text-faint">
+                    Lv.{s.level}
+                    <span className="sm:hidden">
+                      , {a.what}
+                      {a.where ? ` ${a.where}` : ''}
+                    </span>
+                  </div>
+                </td>
+                <td className="hidden max-w-[280px] px-2 py-2.5 align-top sm:table-cell">
+                  <div className="truncate text-ink">{a.what}</div>
+                  {a.where && <div className="truncate text-xs text-mute">{a.where}</div>}
+                </td>
+                <td className="num px-2 py-2.5 text-right align-top font-medium text-ink">{fmt(s.gems)}</td>
+                <td className="num hidden px-2 py-2.5 text-right align-top text-leaf sm:table-cell">
+                  {s.gems_per_hour > 0 ? `+${compact(s.gems_per_hour)}` : <span className="text-faint">0</span>}
+                </td>
+                <td className="hidden py-2.5 pl-2 pr-4 text-right align-top text-xs text-mute sm:table-cell">
+                  {ago(s.updated_at, nowMs, lang)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SharedLog({ t, screens }: { t: Dict; screens: Screen[] }) {
+  const [filter, setFilter] = useState('all');
+  const lines = useMemo(() => {
+    const all: LogLine[] = [];
+    for (const s of screens) {
+      if (filter !== 'all' && s.sync_key !== filter) continue;
+      all.push(...parseLogs(s));
+    }
+    all.sort((a, b) => b.t - a.t);
+    return all.slice(0, 250);
+  }, [screens, filter]);
+
+  // filter pointing at a screen that went away -> back to all
+  useEffect(() => {
+    if (filter !== 'all' && !screens.some((s) => s.sync_key === filter)) setFilter('all');
+  }, [screens, filter]);
 
   return (
-    <div className="flex min-h-screen bg-[#08070d]">
-      {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-white/10 lg:block">
-        <div className="sticky top-0 h-screen">
-          <SidebarContent />
+    <section aria-label={t.log} className="lg:sticky lg:top-4 lg:self-start">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold text-ink">{t.log}</h2>
+        <select
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="max-w-[180px] rounded-md border border-line bg-panel px-2 py-1 text-xs text-ink focus:border-gem focus:outline-none"
+        >
+          <option value="all">{t.allScreens}</option>
+          {screens.map((s) => (
+            <option key={s.sync_key} value={s.sync_key}>
+              {s.username}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="h-[420px] overflow-y-auto rounded-lg border border-line bg-panel px-3 py-2 text-[13px] leading-6 lg:h-[calc(100vh-120px)] lg:max-h-[720px]">
+        {lines.length === 0 ? (
+          <p className="py-2 text-mute">{t.noLog}</p>
+        ) : (
+          lines.map((l, i) => (
+            <div key={`${l.key}-${l.t}-${i}`} className="flex gap-2">
+              <span className="num shrink-0 text-faint">{l.clock}</span>
+              {filter === 'all' && (
+                <span className="w-24 shrink-0 truncate" style={{ color: screenHue(l.key) }} title={l.name}>
+                  {l.name}
+                </span>
+              )}
+              <span className="min-w-0 break-words text-ink/90">{l.text}</span>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function DetailPanel({
+  t,
+  lang,
+  licenseKey,
+  screen,
+  nowMs,
+  onClose,
+}: {
+  t: Dict;
+  lang: Lang;
+  licenseKey: string;
+  screen: Screen;
+  nowMs: number;
+  onClose: () => void;
+}) {
+  const [detail, setDetail] = useState<ScreenDetail | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      fetch(
+        `/api/accounts?license_key=${encodeURIComponent(licenseKey)}&sync_key=${encodeURIComponent(screen.sync_key)}`,
+        { cache: 'no-store' }
+      )
+        .then((r) => r.json())
+        .then((d) => {
+          if (alive && d.ok) setDetail(d.account as ScreenDetail);
+        })
+        .catch(() => {});
+    setDetail(null);
+    load();
+    // details are heavier (unit icons), so refresh them less often than the list
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') load();
+    }, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [licenseKey, screen.sync_key]);
+
+  useEffect(() => {
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  // list data is fresher (30s) for the basics; detail adds team/gear/pulls
+  const d: ScreenDetail = { ...(detail || {}), ...screen } as ScreenDetail;
+  const on = isOnline(screen, nowMs);
+  const a = activity(screen, lang);
+  const pulls = [...(detail?.secret_units || []), ...(detail?.mythic_units || [])];
+  const ownLog = parseLogs(screen).reverse();
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true" aria-label={screen.username}>
+      <button aria-label={t.close} onClick={onClose} className="absolute inset-0 bg-black/50" tabIndex={-1} />
+      <aside className="relative flex h-full w-full max-w-[480px] flex-col border-l border-line bg-night">
+        <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+          <div className="min-w-0">
+            <h2 className="truncate text-lg font-semibold text-ink">{screen.username}</h2>
+            <p className="mt-0.5 text-sm">
+              <span className={on ? 'text-leaf' : 'text-faint'}>{on ? a.what : t.offline}</span>
+              {on && a.where && <span className="text-mute"> {a.where}</span>}
+              <span className="text-faint"> ({ago(screen.updated_at, nowMs, lang)})</span>
+            </p>
+          </div>
+          <button
+            ref={closeRef}
+            onClick={onClose}
+            className="rounded-md p-1.5 text-mute hover:bg-raised hover:text-ink"
+            aria-label={t.close}
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
-      </aside>
 
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-64 border-r border-white/10 bg-[#0c0a14]">
-            <SidebarContent />
-          </div>
-          <div
-            className="flex-1 bg-black/70 backdrop-blur-sm"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-        </div>
-      )}
+        <div className="flex-1 space-y-7 overflow-y-auto px-5 py-5">
+          {screen.status && <p className="text-sm leading-relaxed text-mute">{screen.status}</p>}
 
-      {/* Main Content */}
-      <div className="flex-1 overflow-x-hidden">
-        {/* Mobile Topbar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/10 bg-[#0c0a14]/90 px-4 py-3 backdrop-blur-md lg:hidden">
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg border border-white/10 bg-white/[0.04] p-2 text-zinc-200"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <img src="/logo.png" alt="SENZY" className="h-7 w-7 rounded-lg object-contain" />
-            <span className="font-bold text-white">SENZY</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setLang(lang === 'th' ? 'en' : 'th')}
-              className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs font-semibold text-zinc-200"
-            >
-              {lang === 'th' ? '🇹🇭 ไทย' : '🇺🇸 EN'}
-            </button>
-            <button
-              onClick={() => fetchAccounts(true)}
-              className="rounded-lg border border-fuchsia-500/30 bg-fuchsia-500/15 p-2 text-fuchsia-200"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </header>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
+            <Fact label={t.gems} value={fmt(d.gems)} tone="text-gem" />
+            <Fact label={t.rate} value={`+${fmt(d.gems_per_hour)}`} tone="text-leaf" />
+            <Fact label={t.power} value={fmt(d.power)} />
+            <Fact label={t.level} value={d.target_level ? `${d.level} / ${d.target_level}` : String(d.level)} />
+            <Fact label={t.wave} value={fmt(d.wave)} />
+            {detail && <Fact label={t.redStars} value={`${detail.red_stars || 0} / 4`} />}
+            {detail?.guild_name ? <Fact label={t.guild} value={detail.guild_name} /> : null}
+            {detail?.team_up ? <Fact label={t.teamUp} value={detail.team_up} /> : null}
+          </dl>
 
-        <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
-          {/* SECTION 1: DASHBOARD / GEMS FARM / SECRET HUNT */}
-          {(section === 'dashboard' || section === 'gems' || section === 'secret') && (
+          {!detail ? (
+            <p className="text-sm text-mute">{t.loading}</p>
+          ) : (
             <>
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <h1 className="text-xl font-bold text-white sm:text-2xl">
-                  {section === 'gems'
-                    ? t.navGems
-                    : section === 'secret'
-                    ? t.navSecret
-                    : t.navDashboard}
-                </h1>
-                <button
-                  onClick={() => fetchAccounts(true)}
-                  className="hidden items-center gap-1.5 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/10 px-3.5 py-2 text-xs font-semibold text-fuchsia-200 transition hover:bg-fuchsia-500/20 lg:inline-flex"
-                >
-                  <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-                  {t.refresh}
-                </button>
-              </div>
-
-              {/* Add Sync Key Bar */}
-              <div className="mb-5 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                <form onSubmit={handleAddKey} className="flex flex-col gap-2.5 sm:flex-row">
-                  <div className="relative flex-1">
-                    <KeyRound className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fuchsia-400" />
-                    <input
-                      type="text"
-                      value={keyInput}
-                      onChange={(e) => setKeyInput(e.target.value)}
-                      placeholder={t.keyPlaceholder}
-                      className="w-full rounded-xl border border-white/10 bg-black/40 py-2.5 pl-10 pr-4 text-sm text-white placeholder-zinc-500 outline-none focus:border-fuchsia-500/60"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-fuchsia-600/20 hover:brightness-110"
-                  >
-                    <Plus className="h-4 w-4" />
-                    {t.addKey}
-                  </button>
-                </form>
-
-                {keys.length > 0 && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-zinc-400">{t.trackedKeys}</span>
-                    {keys.map((k) => (
-                      <span
-                        key={k}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold ${getKeyColor(k)}`}
-                      >
-                        {k}
-                        <button onClick={() => navigator.clipboard.writeText(k)} className="opacity-70 hover:opacity-100">
-                          <Copy className="h-3 w-3" />
-                        </button>
-                        <button onClick={() => removeKey(k)} className="opacity-70 hover:text-red-300 hover:opacity-100">
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
+              <Block title={t.team}>
+                {(detail.team || []).length === 0 ? (
+                  <p className="text-sm text-faint">-</p>
+                ) : (
+                  <ul className="grid grid-cols-2 gap-2">
+                    {(detail.team || []).map((u, i) => (
+                      <UnitRow key={i} u={u} />
                     ))}
+                  </ul>
+                )}
+              </Block>
+
+              <Block
+                title={t.gear}
+                aside={
+                  detail.gear?.cap ? (
+                    <span className="num text-xs text-mute">
+                      {t.bag} {detail.gear.used || 0}/{detail.gear.cap}
+                    </span>
+                  ) : null
+                }
+              >
+                {!detail.gear ? (
+                  <p className="text-sm text-faint">{t.noGear}</p>
+                ) : (
+                  <div className="space-y-4 text-sm">
+                    <div>
+                      <h4 className="mb-1.5 text-xs text-mute">{t.gearTeam}</h4>
+                      <ul className="space-y-1.5">
+                        {(detail.gear.team || []).map((row, i) => (
+                          <li key={i} className="flex gap-3">
+                            <span className="w-28 shrink-0 truncate text-mute">{row.unit}</span>
+                            <span className="min-w-0 space-y-0.5">
+                              {row.items.length === 0 ? (
+                                <span className="text-faint">-</span>
+                              ) : (
+                                row.items.map((g, j) => <GearLine key={j} g={g} />)
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <GearList title={t.gearDrops} items={detail.gear.drops} />
+                    <GearList title={t.gearSpare} items={detail.gear.best} />
                   </div>
                 )}
-              </div>
+              </Block>
 
-              {/* KPI Stats */}
-              <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                  <div className="text-xs text-zinc-400">{t.totalAcc}</div>
-                  <div className="mt-1 text-2xl font-bold text-white">{stats.total}</div>
-                </div>
-                <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-4">
-                  <div className="text-xs text-cyan-300">{t.inProgress}</div>
-                  <div className="mt-1 text-2xl font-bold text-cyan-200">{stats.inProg}</div>
-                </div>
-                <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4">
-                  <div className="text-xs text-emerald-300">{t.completed}</div>
-                  <div className="mt-1 text-2xl font-bold text-emerald-200">{stats.comp}</div>
-                </div>
-                <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4">
-                  <div className="text-xs text-amber-300">{t.secretFound}</div>
-                  <div className="mt-1 text-2xl font-bold text-amber-200">{stats.secrets}</div>
-                </div>
-              </div>
-
-              {/* Filter Tabs */}
-              <div className="mb-5 flex gap-2 overflow-x-auto pb-1">
-                {[
-                  { id: 'all', label: `${t.tabAll} (${stats.total})` },
-                  { id: 'in_progress', label: `${t.tabInProg} (${stats.inProg})` },
-                  { id: 'completed', label: `${t.tabDone} (${stats.comp})` },
-                  { id: 'secret', label: `${t.tabSecret} (${stats.secrets})` },
-                ].map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => setTab(item.id as typeof tab)}
-                    className={`shrink-0 rounded-xl px-4 py-2 text-xs font-medium transition sm:text-sm ${
-                      tab === item.id
-                        ? 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white'
-                        : 'border border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Accounts Grid */}
-              {filtered.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-10 text-center">
-                  <KeyRound className="mx-auto mb-3 h-10 w-10 text-zinc-600" />
-                  <p className="text-sm font-medium text-zinc-300">{t.emptyTitle}</p>
-                  <p className="mt-1 text-xs text-zinc-500">{t.emptyDesc}</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-                  {filtered.map((acc) => {
-                    const online = isOnline(acc.updated_at);
-                    const farmText = [
-                      acc.mode === 'Kaitun' ? null : acc.mode,
-                      (acc.sub_mode || '').replace(/^Cycle:/, ''),
-                      acc.stage_name,
-                      acc.difficulty,
-                    ]
-                      .filter(Boolean)
-                      .join(' • ');
-
-                    return (
-                      <div
-                        key={acc.sync_key}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setLiveAccountKey(acc.sync_key)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') setLiveAccountKey(acc.sync_key);
-                        }}
-                        className="group flex cursor-pointer flex-col gap-2.5 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 transition hover:border-fuchsia-500/40 hover:bg-white/[0.05]"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/15 bg-black/50">
-                            {acc.game_icon ? (
-                              <img src={acc.game_icon} alt="Game" className="h-full w-full object-cover" />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center text-[10px] text-zinc-500">
-                                APL
-                              </div>
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-sm font-semibold text-white">{acc.username}</span>
-                              <span
-                                className={`h-2 w-2 shrink-0 rounded-full ${
-                                  online ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-zinc-600'
-                                }`}
-                              />
-                              {acc.has_secret && (
-                                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                              )}
-                            </div>
-                            <span
-                              className={`mt-0.5 inline-block rounded border px-1.5 py-px font-mono text-[10px] font-semibold ${getKeyColor(
-                                acc.sync_key
-                              )}`}
-                            >
-                              {acc.sync_key}
-                            </span>
-                          </div>
-                          {acc.phase === 'completed' ? (
-                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
-                          ) : acc.phase === 'failed' ? (
-                            <XCircle className="h-4 w-4 shrink-0 text-rose-300" />
-                          ) : (
-                            <Activity className="h-4 w-4 shrink-0 animate-pulse text-cyan-300" />
-                          )}
-                        </div>
-
-                        <div
-                          className="truncate rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-fuchsia-200"
-                          title={acc.status}
-                        >
-                          {farmText || '-'}
-                        </div>
-
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="inline-flex items-center gap-1.5 font-semibold text-white">
-                            <Gem className="h-3.5 w-3.5 text-cyan-400" />
-                            {(acc.gems || 0).toLocaleString()}
-                          </span>
-                          <span className="font-medium text-emerald-300">
-                            +{(acc.gems_per_hour || 0).toLocaleString()}/{lang === 'th' ? 'ชม.' : 'hr'}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between text-[10px] text-zinc-500">
-                          <span>
-                            {t.updated} {formatTimeAgo(acc.updated_at, lang)}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-fuchsia-300 group-hover:text-fuchsia-200">
-                            <Eye className="h-3 w-3" />
-                            {t.detailsBtn}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <Block title={t.pulls}>
+                {pulls.length === 0 ? (
+                  <p className="text-sm text-faint">{t.noPulls}</p>
+                ) : (
+                  <ul className="grid grid-cols-2 gap-2">
+                    {pulls.map((u, i) => (
+                      <UnitRow key={i} u={u} />
+                    ))}
+                  </ul>
+                )}
+              </Block>
             </>
           )}
 
-          {/* SECTION 2: WEBHOOK (ALL LOGGED-IN USERS) */}
-          {section === 'webhook' && (
-            <div className="max-w-xl">
-              <h1 className="mb-2 text-xl font-bold text-white sm:text-2xl">{t.webhookTitle}</h1>
-              <p className="mb-6 text-xs text-zinc-400 sm:text-sm">{t.webhookDesc}</p>
-
-              {!discordUser ? (
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-center">
-                  <Bell className="mx-auto mb-3 h-10 w-10 text-amber-400" />
-                  <p className="mb-4 text-sm text-zinc-300">{t.webhookLoginReq}</p>
-                  <button
-                    onClick={handleDiscordLogin}
-                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500"
-                  >
-                    <LogIn className="h-4 w-4" />
-                    {t.signIn}
-                  </button>
-                </div>
+          <Block title={t.screenLog}>
+            <div className="max-h-64 overflow-y-auto rounded-md border border-line bg-panel px-3 py-2 text-[13px] leading-6">
+              {ownLog.length === 0 ? (
+                <p className="text-mute">{t.noLog}</p>
               ) : (
-                <form
-                  onSubmit={saveUserWebhook}
-                  className="space-y-4 rounded-2xl border border-white/10 bg-white/[0.03] p-5"
-                >
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                      {t.webhookUrl}
-                    </label>
-                    <input
-                      type="url"
-                      value={webhookUrl}
-                      onChange={(e) => setWebhookUrl(e.target.value)}
-                      placeholder="https://discord.com/api/webhooks/..."
-                      className="w-full rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-sm text-white outline-none focus:border-fuchsia-500"
-                    />
+                ownLog.map((l, i) => (
+                  <div key={i} className="flex gap-2">
+                    <span className="num shrink-0 text-faint">{l.clock}</span>
+                    <span className="min-w-0 break-words text-ink/90">{l.text}</span>
                   </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                      {t.discordUserId}
-                    </label>
-                    <input
-                      type="text"
-                      value={discordUserId}
-                      onChange={(e) => setDiscordUserId(e.target.value)}
-                      placeholder={discordUser.discordId}
-                      className="w-full rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-sm text-white outline-none focus:border-fuchsia-500"
-                    />
-                  </div>
-                  {webhookMsg && <p className="text-xs text-emerald-400">{webhookMsg}</p>}
-                  <button
-                    type="submit"
-                    className="w-full rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 py-2.5 text-sm font-semibold text-white hover:brightness-110"
-                  >
-                    {t.saveWebhook}
-                  </button>
-                </form>
+                ))
               )}
             </div>
-          )}
-
-          {/* SECTION 3: MANAGE KEYS (OWNER ONLY, WITH HWID) */}
-          {section === 'keys' && isOwner && (
-            <div>
-              <h1 className="mb-5 text-xl font-bold text-white sm:text-2xl">{t.navKeys}</h1>
-
-              <div className="mb-6 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                  <input
-                    type="text"
-                    value={keyNote}
-                    onChange={(e) => setKeyNote(e.target.value)}
-                    placeholder={t.notePlaceholder}
-                    className="rounded-xl border border-white/10 bg-black/40 px-3.5 py-2 text-xs text-white outline-none focus:border-fuchsia-500 sm:col-span-2"
-                  />
-                  <div className="flex items-center gap-2">
-                    <span className="shrink-0 text-xs text-zinc-400">{t.maxScreensLabel}:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={999}
-                      value={normalMaxDevices}
-                      onChange={(e) => setNormalMaxDevices(Number(e.target.value))}
-                      className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-fuchsia-500"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="shrink-0 text-xs text-zinc-400">{t.maxHwidsLabel}:</span>
-                    <input
-                      type="number"
-                      min={-1}
-                      max={999}
-                      value={maxHwidsInput}
-                      onChange={(e) => setMaxHwidsInput(Number(e.target.value))}
-                      title="-1 = Unlimited"
-                      className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-fuchsia-500"
-                    />
-                  </div>
-                </div>
-
-                <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={hwidLockNew}
-                    onChange={(e) => setHwidLockNew(e.target.checked)}
-                    className="rounded border-white/20 bg-black/40"
-                  />
-                  {t.hwidLockLabel}
-                </label>
-
-                <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <button
-                    onClick={() => handleGenerateKey('normal')}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-600/20 text-xs font-semibold text-cyan-200 hover:bg-cyan-600/30"
-                  >
-                    <KeyRound className="h-4 w-4" />
-                    {t.genNormal} ({normalMaxDevices} {t.devices})
-                  </button>
-                  <button
-                    onClick={() => handleGenerateKey('premium')}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/20 text-xs font-semibold text-amber-200 hover:bg-amber-500/30"
-                  >
-                    <Crown className="h-4 w-4" />
-                    {t.genPremium}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                {adminKeys.map((k) => (
-                  <div
-                    key={k.key_code}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:flex-row sm:items-center"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-sm font-bold text-white">{k.key_code}</span>
-                        <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
-                            k.tier === 'premium'
-                              ? 'bg-amber-500/20 text-amber-300'
-                              : 'bg-cyan-500/20 text-cyan-300'
-                          }`}
-                        >
-                          {k.tier}
-                        </span>
-                        <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                            k.active ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
-                          }`}
-                        >
-                          {k.active ? 'ACTIVE' : 'DISABLED'}
-                        </span>
-                      </div>
-                      <div className="text-xs text-zinc-400">
-                        {t.devices}: <b className="text-white">{k.used_devices}</b> /{' '}
-                        {k.max_devices < 0 ? t.unlimited : k.max_devices} • HWID:{' '}
-                        <b className="text-cyan-300">
-                          {Array.isArray(k.hwids) ? k.hwids.length : k.hwid ? 1 : 0}
-                        </b>{' '}
-                        / {k.max_hwids < 0 ? '∞' : k.max_hwids || 1}
-                        {k.note ? ` • ${k.note}` : ''}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        onClick={() => navigator.clipboard.writeText(k.key_code)}
-                        className="rounded-lg bg-white/10 p-2 text-zinc-200 hover:bg-white/20"
-                        title="Copy"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handlePatchKey(k.key_code, { hwid_lock: !k.hwid_lock })}
-                        className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-white/20"
-                      >
-                        {k.hwid_lock ? <Lock className="h-3 w-3 text-amber-300" /> : <Unlock className="h-3 w-3 text-zinc-400" />}
-                        HWID
-                      </button>
-                      <button
-                        onClick={() =>
-                          handlePatchKey(k.key_code, {
-                            max_hwids: (k.max_hwids || 1) + 1,
-                          })
-                        }
-                        className="rounded-lg bg-white/10 px-2 py-1.5 text-[11px] text-zinc-200 hover:bg-white/20"
-                        title="เพิ่มจำนวนเครื่อง (HWID)"
-                      >
-                        +1 HWID
-                      </button>
-                      <button
-                        onClick={() => handlePatchKey(k.key_code, { reset_hwid: true })}
-                        className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/15 px-2.5 py-1.5 text-[11px] text-cyan-200 hover:bg-cyan-500/25"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        {t.resetHwid}
-                      </button>
-                      <button
-                        onClick={() => handlePatchKey(k.key_code, { reset_devices: true })}
-                        className="rounded-lg bg-violet-500/15 px-2.5 py-1.5 text-[11px] text-violet-200 hover:bg-violet-500/25"
-                      >
-                        {t.resetDev}
-                      </button>
-                      <button
-                        onClick={() => handlePatchKey(k.key_code, { active: !k.active })}
-                        className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] text-amber-200 hover:bg-amber-500/25"
-                      >
-                        {k.active ? 'Disable' : 'Enable'}
-                      </button>
-                      <button
-                        onClick={() => handleDeleteAdminKey(k.key_code)}
-                        className="rounded-lg bg-red-500/15 p-2 text-red-300 hover:bg-red-500/25"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 4: SETTINGS */}
-          {section === 'settings' && (
-            <div className="max-w-lg space-y-4">
-              <h1 className="text-xl font-bold text-white sm:text-2xl">{t.navSettings}</h1>
-              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-                <div className="mb-3 flex items-center gap-2 text-sm font-medium text-zinc-200">
-                  <Globe className="h-4 w-4 text-fuchsia-400" />
-                  {t.langTitle}
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    onClick={() => setLang('th')}
-                    className={`rounded-xl py-2.5 text-sm font-semibold ${
-                      lang === 'th'
-                        ? 'bg-fuchsia-600 text-white'
-                        : 'border border-white/10 bg-black/30 text-zinc-400'
-                    }`}
-                  >
-                    🇹🇭 ภาษาไทย
-                  </button>
-                  <button
-                    onClick={() => setLang('en')}
-                    className={`rounded-xl py-2.5 text-sm font-semibold ${
-                      lang === 'en'
-                        ? 'bg-fuchsia-600 text-white'
-                        : 'border border-white/10 bg-black/30 text-zinc-400'
-                    }`}
-                  >
-                    🇺🇸 English
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </main>
-      </div>
-
-      {/* Live Details Modal */}
-      {liveAccount && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm sm:p-4">
-          <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-fuchsia-500/30 bg-[#110f1b] shadow-2xl">
-            <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-[#110f1b] px-4 py-3 sm:px-6">
-              <div className="flex items-center gap-2.5">
-                <Activity className="h-5 w-5 text-fuchsia-400" />
-                <div>
-                  <h2 className="text-sm font-semibold text-white sm:text-base">
-                    {t.detailsTitle} — {liveAccount.username}
-                  </h2>
-                  <p className="font-mono text-xs text-fuchsia-300">{liveAccount.sync_key}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setLiveAccountKey(null)}
-                className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="grid flex-1 gap-4 overflow-y-auto p-4 sm:gap-5 sm:p-5 md:grid-cols-2">
-              <div className="flex flex-col gap-4 rounded-xl border border-white/10 bg-black/60 p-4">
-                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
-                  {liveAccount.game_icon && (
-                    <img
-                      src={liveAccount.game_icon}
-                      alt="Game"
-                      className="h-12 w-12 rounded-xl border border-white/15 object-cover"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-white">
-                      Wave {liveAccount.wave} • Lv.{liveAccount.level}/{liveAccount.target_level}
-                    </div>
-                    <div className="mt-0.5 text-xs text-zinc-400">
-                      Gems: <b className="text-cyan-300">{(liveAccount.gems || 0).toLocaleString()}</b>
-                      {' • '}
-                      {lang === 'th' ? 'เพชร/ชม.' : 'Gems/hr'}:{' '}
-                      <b className="text-emerald-300">+{(liveAccount.gems_per_hour || 0).toLocaleString()}</b>
-                      {' • '}
-                      {lang === 'th' ? 'พลัง' : 'Power'}:{' '}
-                      <b className="text-amber-300">{(liveAccount.power || 0).toLocaleString()}</b>
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-zinc-400">
-                      {lang === 'th' ? 'ปั้นแดง' : 'Red Star'}:{' '}
-                      <b className="text-rose-300">{liveAccount.red_stars || 0}/4</b>
-                      {liveAccount.guild_name ? ` • Guild: ${liveAccount.guild_name}` : ''}
-                      {liveAccount.team_up ? ` • ${liveAccount.team_up}` : ''}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-fuchsia-300">
-                      {[liveAccount.mode, liveAccount.sub_mode, liveAccount.stage_name, liveAccount.difficulty]
-                        .filter(Boolean)
-                        .join(' • ')}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
-                  <div className="text-zinc-400">
-                    {t.statusLabel} <span className="text-zinc-200">{liveAccount.status}</span>
-                  </div>
-                  <div className={liveAccount.has_secret ? 'font-semibold text-amber-300' : 'text-zinc-400'}>
-                    {liveAccount.has_secret ? t.secretYes : t.secretNo}
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-[11px] text-zinc-400">
-                      <span>
-                        Level <b className="text-white">{liveAccount.level}</b> / {liveAccount.target_level}
-                      </span>
-                      <span>
-                        {t.updated} {formatTimeAgo(liveAccount.updated_at, lang)}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            Math.round(
-                              ((liveAccount.level || 0) / Math.max(1, liveAccount.target_level || 55)) * 100
-                            )
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-2 text-xs font-semibold text-zinc-400">{t.teamTitle}</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(liveAccount.team || []).length > 0 ? (
-                      liveAccount.team.map((u, idx) => <UnitBadge key={idx} unit={u} />)
-                    ) : (
-                      <span className="text-xs text-zinc-500">{t.noTeam}</span>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-2 text-xs font-semibold text-fuchsia-300">
-                    Summon History
-                  </div>
-                  <div className="max-h-48 space-y-2.5 overflow-y-auto rounded-xl border border-fuchsia-500/20 bg-fuchsia-950/15 p-3">
-                    {(() => {
-                      const allHistory = [
-                        ...(liveAccount.secret_units || []),
-                        ...(liveAccount.mythic_units || []),
-                      ];
-                      const secrets = allHistory.filter(
-                        (u) => u.rarity === 'Secret' || u.rarity === 'Divine'
-                      );
-                      const mythics = allHistory.filter(
-                        (u) => !u.rarity || u.rarity === 'Mythic'
-                      );
-                      const legendaries = allHistory.filter((u) => u.rarity === 'Legendary');
-
-                      if (allHistory.length === 0) {
-                        return <span className="text-xs text-zinc-500">{t.noRare}</span>;
-                      }
-
-                      return (
-                        <>
-                          {secrets.length > 0 && (
-                            <div>
-                              <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                                Secret / Divine
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {secrets.map((u, idx) => (
-                                  <UnitBadge key={`sec-${idx}`} unit={u} highlight />
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                          {mythics.length > 0 && (
-                            <div>
-                              <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-fuchsia-300">
-                                Mythic
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {mythics.map((u, idx) => (
-                                  <UnitBadge key={`myt-${idx}`} unit={u} />
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                          {legendaries.length > 0 && (
-                            <div>
-                              <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-yellow-300">
-                                Legendary
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {legendaries.map((u, idx) => (
-                                  <UnitBadge key={`leg-${idx}`} unit={u} />
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-col rounded-xl border border-white/10 bg-black/60 p-4">
-                <div className="mb-2 flex items-center justify-between text-xs font-semibold text-zinc-400">
-                  <span>{t.logsTitle}</span>
-                  <span className="text-emerald-400">● Live 30s</span>
-                </div>
-                <div className="h-56 space-y-1.5 overflow-y-auto font-mono text-xs sm:h-64">
-                  {(liveAccount.logs || []).length > 0 ? (
-                    [...liveAccount.logs].reverse().map((line, i) => (
-                      <div key={i} className="rounded bg-white/[0.03] px-2.5 py-1 text-zinc-300">
-                        {line}
-                      </div>
-                    ))
-                  ) : (
-                    <div className="text-zinc-500">-</div>
-                  )}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-white/10 bg-black/60 p-4 md:col-span-2">
-                <div className="mb-3 flex items-center justify-between text-xs font-semibold">
-                  <span className="text-amber-300">{lang === 'th' ? 'เกียร์' : 'Gear'}</span>
-                  {liveAccount.gear?.cap ? (
-                    <span className="text-zinc-400">
-                      {lang === 'th' ? 'กระเป๋า' : 'Bag'}{' '}
-                      <b className="text-white">
-                        {liveAccount.gear.used || 0}/{liveAccount.gear.cap}
-                      </b>
-                    </span>
-                  ) : null}
-                </div>
-                {!liveAccount.gear ? (
-                  <span className="text-xs text-zinc-500">
-                    {lang === 'th'
-                      ? 'ยังไม่มีข้อมูลเกียร์ (อัปเดตสคริปต์เป็นเวอร์ชันล่าสุด)'
-                      : 'No gear data yet (update the script)'}
-                  </span>
-                ) : (
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <div>
-                      <div className="mb-1.5 text-[11px] font-semibold text-zinc-400">
-                        {lang === 'th' ? 'เกียร์ที่ทีมใส่อยู่' : 'Team gear'}
-                      </div>
-                      <div className="space-y-1.5">
-                        {(liveAccount.gear.team || []).map((row, i) => (
-                          <div key={i} className="flex flex-wrap items-center gap-1.5">
-                            <span className="w-full text-[11px] text-zinc-300 sm:w-36 sm:truncate">{row.unit}</span>
-                            {row.items.length > 0 ? (
-                              row.items.map((g, j) => <GearChip key={j} item={g} />)
-                            ) : (
-                              <span className="text-[11px] text-zinc-600">-</span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                      {liveAccount.gear.counts && !Array.isArray(liveAccount.gear.counts) && (
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          {Object.entries(liveAccount.gear.counts).map(([r, n]) => (
-                            <span
-                              key={r}
-                              className={`rounded-md border px-1.5 py-0.5 text-[10px] ${
-                                GEAR_COLOR[r] || GEAR_COLOR.Common
-                              }`}
-                            >
-                              {r} {n}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <div className="space-y-3">
-                      <div>
-                        <div className="mb-1.5 text-[11px] font-semibold text-zinc-400">
-                          {lang === 'th' ? 'ได้รับล่าสุด (ทองขึ้นไป)' : 'Recent drops (Legendary+)'}
-                        </div>
-                        <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
-                          {(liveAccount.gear.drops || []).length > 0 ? (
-                            (liveAccount.gear.drops || []).map((g, i) => <GearChip key={i} item={g} />)
-                          ) : (
-                            <span className="text-[11px] text-zinc-600">-</span>
-                          )}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="mb-1.5 text-[11px] font-semibold text-zinc-400">
-                          {lang === 'th' ? 'เกียร์สำรองที่ดีที่สุด' : 'Best spare gear'}
-                        </div>
-                        <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
-                          {(liveAccount.gear.best || []).length > 0 ? (
-                            (liveAccount.gear.best || []).map((g, i) => <GearChip key={i} item={g} />)
-                          ) : (
-                            <span className="text-[11px] text-zinc-600">-</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+          </Block>
         </div>
+      </aside>
+    </div>
+  );
+}
+
+function Fact({ label, value, tone = 'text-ink' }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-mute">{label}</dt>
+      <dd className={`num truncate font-medium ${tone}`}>{value}</dd>
+    </div>
+  );
+}
+
+function Block({ title, aside, children }: { title: string; aside?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section>
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h3 className="text-sm font-semibold text-ink">{title}</h3>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function UnitRow({ u }: { u: UnitInfo }) {
+  const special = u.rarity === 'Secret' || u.rarity === 'Divine';
+  return (
+    <li className="flex min-w-0 items-center gap-2 text-sm">
+      {u.icon_url ? (
+        <img src={u.icon_url} alt="" className="h-8 w-8 shrink-0 rounded border border-line object-cover" />
+      ) : (
+        <span className="h-8 w-8 shrink-0 rounded border border-line bg-panel" />
       )}
+      <span className={`truncate ${special ? 'text-gold' : 'text-ink'}`}>{u.name}</span>
+      {typeof u.count === 'number' && u.count > 1 && <span className="num text-xs text-mute">x{u.count}</span>}
+    </li>
+  );
+}
+
+function GearLine({ g }: { g: GearItem }) {
+  return (
+    <span className="block truncate">
+      <span className={GEAR_TONE[g.r] || 'text-ink'}>{g.n}</span>
+      {g.g ? <span className="ml-1.5 font-semibold text-ink">{g.g}</span> : null}
+      {g.l ? <span className="num ml-1 text-mute">+{g.l}</span> : null}
+      {typeof g.q === 'number' ? <span className="num ml-1.5 text-xs text-faint">{g.q}%</span> : null}
+    </span>
+  );
+}
+
+function GearList({ title, items }: { title: string; items?: GearItem[] }) {
+  return (
+    <div>
+      <h4 className="mb-1.5 text-xs text-mute">{title}</h4>
+      {!items || items.length === 0 ? (
+        <p className="text-faint">-</p>
+      ) : (
+        <ul className="max-h-40 space-y-0.5 overflow-y-auto">
+          {items.map((g, i) => (
+            <li key={i} className="flex justify-between gap-3">
+              <GearLine g={g} />
+              {g.at ? <span className="num shrink-0 text-xs text-faint">{g.at}</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function NotifyDialog({ t, licenseKey, onClose }: { t: Dict; licenseKey: string; onClose: () => void }) {
+  const [url, setUrl] = useState('');
+  const [userId, setUserId] = useState('');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    fetch(`/api/webhook-config?license_key=${encodeURIComponent(licenseKey)}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.ok && d.config) {
+          setUrl(d.config.webhook_url || '');
+          setUserId(d.config.discord_user_id || '');
+        }
+      })
+      .catch(() => {});
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [licenseKey, onClose]);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await fetch('/api/webhook-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ license_key: licenseKey, webhook_url: url, discord_user_id: userId }),
+      });
+      const d = await r.json();
+      setMsg(d.ok ? { ok: true, text: t.saved } : { ok: false, text: t.saveFail });
+    } catch {
+      setMsg({ ok: false, text: t.saveFail });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+      <button aria-label={t.close} onClick={onClose} className="absolute inset-0 bg-black/60" tabIndex={-1} />
+      <form onSubmit={save} className="relative w-full max-w-md rounded-lg border border-line bg-night p-5">
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="text-lg font-semibold text-ink">{t.notifyTitle}</h2>
+          <button type="button" onClick={onClose} className="rounded p-1 text-mute hover:text-ink" aria-label={t.close}>
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <p className="mt-1 text-sm leading-relaxed text-mute">{t.notifyHelp}</p>
+        <label className="mt-5 block text-sm text-mute" htmlFor="wh">
+          {t.webhook}
+        </label>
+        <input
+          id="wh"
+          type="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://discord.com/api/webhooks/..."
+          className="mt-1.5 w-full rounded-md border border-line bg-panel px-3 py-2 text-sm text-ink placeholder:text-faint focus:border-gem focus:outline-none"
+        />
+        <label className="mt-4 block text-sm text-mute" htmlFor="uid">
+          {t.userId}
+        </label>
+        <input
+          id="uid"
+          inputMode="numeric"
+          value={userId}
+          onChange={(e) => setUserId(e.target.value)}
+          placeholder="123456789012345678"
+          className="num mt-1.5 w-full rounded-md border border-line bg-panel px-3 py-2 text-sm text-ink placeholder:text-faint focus:border-gem focus:outline-none"
+        />
+        <div className="mt-5 flex items-center justify-end gap-3">
+          {msg && <span className={`text-sm ${msg.ok ? 'text-leaf' : 'text-ember'}`}>{msg.text}</span>}
+          <button
+            type="submit"
+            disabled={busy}
+            className="rounded-md bg-gem px-4 py-2 text-sm font-semibold text-night hover:brightness-110 disabled:opacity-60"
+          >
+            {t.save}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

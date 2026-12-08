@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
-import { getAssetThumbnails, getAvatarHeadshotUrl, getGameIconUrl } from '@/lib/roblox';
+import { getAssetThumbnails } from '@/lib/roblox';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-// no snapshot_b64 here: it can be ~500 KB per account and the page never shows it
-const BASE_COLUMNS =
-  'sync_key, license_key, username, user_id, place_id, mode, sub_mode, stage_name, difficulty, level, target_level, gems, initial_gems, gems_per_hour, power, red_stars, guild_name, team_up, wave, status, phase, has_secret, secret_units, mythic_units, team, logs, updated_at';
-let gearColumn = true; // turned off if the "gear" column hasn't been added in Supabase yet
+// Full data for ONE screen (opened in the details panel). The screen list itself is
+// read straight from Supabase (dashboard_screens), so this route only runs on demand.
+const COLUMNS =
+  'sync_key, license_key, username, user_id, mode, sub_mode, stage_name, difficulty, level, target_level, gems, gems_per_hour, power, red_stars, guild_name, team_up, wave, status, phase, has_secret, secret_units, mythic_units, team, logs, updated_at';
+let gearColumn = true; // off if the "gear" column hasn't been added in Supabase yet
 
 interface UnitObj {
   id?: string;
@@ -17,29 +18,28 @@ interface UnitObj {
   icon_url?: string;
 }
 
-function extractAssetIds(arr: unknown, out: Set<string>) {
+function cleanId(v: unknown) {
+  return String(v || '').replace(/[^0-9]/g, '');
+}
+
+function collectAssetIds(arr: unknown, out: Set<string>) {
   if (!Array.isArray(arr)) return;
   for (const item of arr) {
-    if (item && typeof item === 'object' && 'assetId' in item) {
-      const clean = String((item as UnitObj).assetId || '').replace(/[^0-9]/g, '');
-      if (clean) out.add(clean);
+    if (item && typeof item === 'object') {
+      const id = cleanId((item as UnitObj).assetId);
+      if (id) out.add(id);
     }
   }
 }
 
-function attachIcons(arr: unknown, thumbMap: Record<string, string>): UnitObj[] {
+function withIcons(arr: unknown, thumbs: Record<string, string>): UnitObj[] {
   if (!Array.isArray(arr)) return [];
   return arr.map((item) => {
-    if (typeof item === 'string') {
-      return { name: item };
-    }
+    if (typeof item === 'string') return { name: item };
     if (item && typeof item === 'object') {
       const obj = item as UnitObj;
-      const clean = String(obj.assetId || '').replace(/[^0-9]/g, '');
-      return {
-        ...obj,
-        icon_url: clean ? thumbMap[clean] : undefined,
-      };
+      const id = cleanId(obj.assetId);
+      return { ...obj, icon_url: id ? thumbs[id] : undefined };
     }
     return { name: 'Unknown' };
   });
@@ -47,72 +47,61 @@ function attachIcons(arr: unknown, thumbMap: Record<string, string>): UnitObj[] 
 
 export async function GET(req: NextRequest) {
   try {
-    const keysParam = req.nextUrl.searchParams.get('keys') || '';
-    const licenseParam = req.nextUrl.searchParams.get('license_key')?.trim().toUpperCase() || '';
-
-    const keys = keysParam
-      .split(',')
-      .map((k) => k.trim().toUpperCase())
-      .filter((k) => k.length >= 6 && k.length <= 64);
-
-    if (keys.length === 0 && !licenseParam) {
-      return NextResponse.json({ ok: true, accounts: [] });
+    const licenseKey = req.nextUrl.searchParams.get('license_key')?.trim().toUpperCase() || '';
+    const syncKey = req.nextUrl.searchParams.get('sync_key')?.trim().toUpperCase() || '';
+    if (licenseKey.length < 8 || syncKey.length < 6) {
+      return NextResponse.json({ ok: false, error: 'missing_key' }, { status: 400 });
     }
 
     const supabase = getSupabaseAdmin();
-    const run = (columns: string) => {
-      let query = supabase
+
+    const { data: keyRow } = await supabase
+      .from('license_keys')
+      .select('active')
+      .eq('key_code', licenseKey)
+      .maybeSingle();
+    if (!keyRow || !keyRow.active) {
+      return NextResponse.json({ ok: false, error: 'invalid_key' }, { status: 403 });
+    }
+
+    const run = (columns: string) =>
+      supabase
         .from('farm_accounts')
         .select(columns)
-        .order('updated_at', { ascending: false });
-      if (licenseParam && keys.length > 0) {
-        query = query.or(`license_key.eq.${licenseParam},sync_key.in.(${keys.join(',')})`);
-      } else if (licenseParam) {
-        query = query.eq('license_key', licenseParam);
-      } else {
-        query = query.in('sync_key', keys);
-      }
-      return query;
-    };
+        .eq('license_key', licenseKey)
+        .eq('sync_key', syncKey)
+        .maybeSingle();
 
-    let result = await run(gearColumn ? BASE_COLUMNS + ', gear' : BASE_COLUMNS);
+    let result = await run(gearColumn ? `${COLUMNS}, gear` : COLUMNS);
     if (result.error && gearColumn && /gear/i.test(result.error.message)) {
       gearColumn = false;
-      result = await run(BASE_COLUMNS);
+      result = await run(COLUMNS);
+    }
+    if (result.error) {
+      return NextResponse.json({ ok: false, error: result.error.message }, { status: 500 });
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const data = result.data as unknown as Record<string, any>[] | null;
-    const error = result.error;
-    if (error) {
-      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    const row = result.data as unknown as Record<string, any> | null;
+    if (!row) {
+      return NextResponse.json({ ok: false, error: 'not_found' }, { status: 404 });
     }
 
-    const assetIds = new Set<string>();
-    for (const row of data || []) {
-      extractAssetIds(row.team, assetIds);
-      extractAssetIds(row.secret_units, assetIds);
-      extractAssetIds(row.mythic_units, assetIds);
-    }
-    const thumbMap = await getAssetThumbnails(Array.from(assetIds));
+    const ids = new Set<string>();
+    collectAssetIds(row.team, ids);
+    collectAssetIds(row.secret_units, ids);
+    collectAssetIds(row.mythic_units, ids);
+    const thumbs = await getAssetThumbnails(Array.from(ids));
 
-    const enriched = await Promise.all(
-      (data || []).map(async (row) => {
-        const [gameIcon, avatarUrl] = await Promise.all([
-          getGameIconUrl(row.place_id || 127888232241302),
-          getAvatarHeadshotUrl(row.user_id || null),
-        ]);
-        return {
-          ...row,
-          game_icon: gameIcon,
-          avatar_url: avatarUrl,
-          team: attachIcons(row.team, thumbMap),
-          secret_units: attachIcons(row.secret_units, thumbMap),
-          mythic_units: attachIcons(row.mythic_units, thumbMap),
-        };
-      })
-    );
-
-    return NextResponse.json({ ok: true, accounts: enriched });
+    return NextResponse.json({
+      ok: true,
+      account: {
+        ...row,
+        license_key: undefined,
+        team: withIcons(row.team, thumbs),
+        secret_units: withIcons(row.secret_units, thumbs),
+        mythic_units: withIcons(row.mythic_units, thumbs),
+      },
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Server error';
     return NextResponse.json({ ok: false, error: msg }, { status: 500 });
