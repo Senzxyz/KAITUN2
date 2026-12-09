@@ -94,6 +94,14 @@ const T = {
     tabBag: 'กระเป๋า',
     tabPets: 'สัตว์เลี้ยง',
     allRarity: 'ทั้งหมด',
+    gearSum: 'สรุปเกียร์',
+    gearSumTitle: 'สรุปเกียร์ทุกไอดี',
+    gearFrom: (n: number) => `จาก ${n} ไอดี ใช้ข้อมูลกระเป๋าล่าสุดของแต่ละจอ`,
+    colGear: 'เกียร์',
+    colAccounts: 'ไอดีที่มี',
+    colTotal: 'จำนวน',
+    colBest: 'ดีสุด',
+    gearNone: 'ยังไม่มีข้อมูลกระเป๋า จอต้องใช้สคริปต์เวอร์ชันล่าสุด',
     searchGear: 'ค้นหาชื่อเกียร์',
     pieces: 'ชิ้น',
     bagNote: (ago: string) => `อัปเดตทุก 5 นาทีเมื่อข้อมูลเปลี่ยน ล่าสุด ${ago}`,
@@ -189,6 +197,14 @@ const T = {
     tabBag: 'Bag',
     tabPets: 'Pets',
     allRarity: 'All',
+    gearSum: 'Gear summary',
+    gearSumTitle: 'Gear across all accounts',
+    gearFrom: (n: number) => `From ${n} accounts, using each screen's latest bag`,
+    colGear: 'Gear',
+    colAccounts: 'Accounts',
+    colTotal: 'Pieces',
+    colBest: 'Best',
+    gearNone: 'No bag data yet. Screens need the latest script.',
     searchGear: 'Search gear',
     pieces: 'pieces',
     bagNote: (ago: string) => `Updates every 5 minutes when something changes. Last: ${ago}`,
@@ -258,6 +274,7 @@ export default function Page() {
   const [toast, setToast] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [notifyOpen, setNotifyOpen] = useState(false);
+  const [gearOpen, setGearOpen] = useState(false);
   const discord = useDiscord();
   const autoLoaded = useRef(false);
   const lastSaved = useRef('');
@@ -529,7 +546,13 @@ export default function Page() {
               value={maxDevices > 0 ? `${online.length} / ${maxDevices}` : String(online.length)}
             />
             {secretCount > 0 && <Stat label={t.secrets} value={String(secretCount)} tone="text-gold" />}
-            <div className="flex items-end">
+            <div className="flex items-end gap-2">
+              <button
+                onClick={() => setGearOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 text-mute hover:text-ink"
+              >
+                {t.gearSum}
+              </button>
               <button
                 onClick={() => refresh(licenseKey)}
                 className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 text-mute hover:text-ink"
@@ -645,6 +668,8 @@ export default function Page() {
           onClose={() => setSelected(null)}
         />
       )}
+
+      {gearOpen && <GearSummaryPanel t={t} licenseKey={licenseKey} onClose={() => setGearOpen(false)} />}
 
       {notifyOpen && <NotifyDialog t={t} licenseKey={licenseKey} onClose={() => setNotifyOpen(false)} />}
     </div>
@@ -1526,6 +1551,168 @@ function GearList({ title, items }: { title: string; items?: GearItem[] }) {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+interface GearSumRow {
+  n: string;
+  r: number;
+  total: number;
+  accounts: number;
+  worn: number;
+  best: string;
+  bestQ: number;
+  who: { u: string; c: number }[];
+}
+
+function GearSummaryPanel({ t, licenseKey, onClose }: { t: Dict; licenseKey: string; onClose: () => void }) {
+  const [data, setData] = useState<{ screens: number; gear: GearSumRow[] } | null>(null);
+  const [err, setErr] = useState('');
+  const [rarity, setRarity] = useState(0);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/screens/gear?license_key=${encodeURIComponent(licenseKey)}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!alive) return;
+        if (d.ok) setData({ screens: d.screens || 0, gear: d.gear || [] });
+        else setErr(String(d.error || 'error'));
+      })
+      .catch(() => alive && setErr('network'));
+    return () => {
+      alive = false;
+    };
+  }, [licenseKey]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const gear = data?.gear || [];
+  const counts: Record<number, number> = {};
+  for (const g of gear) counts[g.r] = (counts[g.r] || 0) + 1;
+  const rarities = Object.keys(counts)
+    .map(Number)
+    .sort((a, b) => b - a);
+  const needle = q.trim().toLowerCase();
+  const rows = gear.filter((g) => (rarity === 0 || g.r === rarity) && (!needle || g.n.toLowerCase().includes(needle)));
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true" aria-label={t.gearSumTitle}>
+      <button aria-label={t.close} onClick={onClose} className="absolute inset-0 bg-black/50" tabIndex={-1} />
+      <aside className="relative flex h-full w-full max-w-[560px] flex-col border-l border-line bg-night">
+        <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+          <div>
+            <h2 className="text-lg font-semibold text-ink">{t.gearSumTitle}</h2>
+            {data && <p className="mt-0.5 text-sm text-mute">{t.gearFrom(data.screens)}</p>}
+          </div>
+          <button onClick={onClose} aria-label={t.close} className="rounded-md p-1 text-mute hover:bg-raised hover:text-ink">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="flex-1 space-y-3 overflow-y-auto px-5 py-5 text-sm">
+          {err ? (
+            <p className="text-faint">{err}</p>
+          ) : !data ? (
+            <p className="text-mute">{t.loading}</p>
+          ) : gear.length === 0 ? (
+            <p className="text-faint">{t.gearNone}</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-1.5">
+                <Chip on={rarity === 0} onClick={() => setRarity(0)}>
+                  {t.allRarity} {gear.length}
+                </Chip>
+                {rarities.map((r) => (
+                  <Chip key={r} on={rarity === r} onClick={() => setRarity(r)}>
+                    <span className={GEAR_TONE[RARITY_NAMES[r]] || 'text-ink'}>{RARITY_NAMES[r] || r}</span> {counts[r]}
+                  </Chip>
+                ))}
+              </div>
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder={t.searchGear}
+                aria-label={t.searchGear}
+                className="w-full rounded-md border border-line bg-panel px-3 py-1.5 text-sm text-ink placeholder:text-faint focus:border-gem focus:outline-none"
+              />
+              <table className="w-full text-left">
+                <thead className="text-xs text-faint">
+                  <tr>
+                    <th className="py-1.5 font-normal">{t.colGear}</th>
+                    <th className="py-1.5 text-right font-normal">{t.colAccounts}</th>
+                    <th className="py-1.5 text-right font-normal">{t.colTotal}</th>
+                    <th className="py-1.5 text-right font-normal">{t.colBest}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="py-3 text-faint">
+                        {t.noMatch}
+                      </td>
+                    </tr>
+                  )}
+                  {rows.map((g) => {
+                    const k = `${g.n}|${g.r}`;
+                    const isOpen = open === k;
+                    return (
+                      <React.Fragment key={k}>
+                        <tr
+                          className="cursor-pointer border-t border-line hover:bg-panel"
+                          onClick={() => setOpen(isOpen ? null : k)}
+                        >
+                          <td className={`py-1.5 pr-2 ${GEAR_TONE[RARITY_NAMES[g.r]] || 'text-ink'}`}>{g.n}</td>
+                          <td className="num py-1.5 text-right text-ink">{g.accounts}</td>
+                          <td className="num py-1.5 text-right text-ink">
+                            {g.total}
+                            {g.worn > 0 && (
+                              <span className="ml-1 text-xs text-faint">
+                                ({t.wornBy} {g.worn})
+                              </span>
+                            )}
+                          </td>
+                          <td className="num py-1.5 text-right">
+                            {g.best ? (
+                              <>
+                                <b className="text-ink">{g.best}</b> <span className="text-xs text-faint">{g.bestQ}%</span>
+                              </>
+                            ) : (
+                              <span className="text-faint">-</span>
+                            )}
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr>
+                            <td colSpan={4} className="pb-2">
+                              <ul className="rounded-md border border-line bg-panel px-3 py-1.5 text-xs">
+                                {g.who.map((w) => (
+                                  <li key={w.u} className="flex justify-between py-0.5">
+                                    <span className="truncate text-mute">{w.u}</span>
+                                    <span className="num text-ink">x{w.c}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </>
+          )}
+        </div>
+      </aside>
     </div>
   );
 }
