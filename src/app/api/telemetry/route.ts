@@ -12,6 +12,10 @@ const int = (v: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+// live-config revision per key, cached in this server instance so most reports skip the lookup
+const cfgRevCache = new Map<string, { rev: number; at: number }>();
+const CFG_REV_TTL = 60_000;
+
 function formatUnitNames(units: unknown): string {
   if (!Array.isArray(units) || units.length === 0) return 'None';
   return units
@@ -40,16 +44,14 @@ export async function POST(req: NextRequest) {
 
     const supabase = getSupabaseAdmin();
 
-    // Check existing state to avoid duplicate secret webhook pings
-    const { data: existing } = await supabase
-      .from('farm_accounts')
-      .select('has_secret, secret_notified')
-      .eq('sync_key', syncKey)
-      .maybeSingle();
-
     const phase =
       body.phase === 'completed' || body.phase === 'failed' ? body.phase : 'in_progress';
     const hasSecret = Boolean(body.has_secret);
+
+    // only screens with a secret need the stored flag (it stops repeat Discord pings)
+    const { data: existing } = hasSecret
+      ? await supabase.from('farm_accounts').select('secret_notified').eq('sync_key', syncKey).maybeSingle()
+      : { data: null };
     let secretNotified = Boolean(existing?.secret_notified);
 
     const record: Record<string, unknown> = {
@@ -202,12 +204,18 @@ export async function POST(req: NextRequest) {
     // tell the script when its key has a newer pushed config, so screens follow within one report
     let cfgRev = 0;
     if (licenseKey) {
-      const { data: cfg } = await supabase
-        .from('license_configs')
-        .select('rev')
-        .eq('license_key', licenseKey)
-        .maybeSingle();
-      cfgRev = Number(cfg?.rev) || 0;
+      const hit = cfgRevCache.get(licenseKey);
+      if (hit && Date.now() - hit.at < CFG_REV_TTL) {
+        cfgRev = hit.rev;
+      } else {
+        const { data: cfg } = await supabase
+          .from('license_configs')
+          .select('rev')
+          .eq('license_key', licenseKey)
+          .maybeSingle();
+        cfgRev = Number(cfg?.rev) || 0;
+        cfgRevCache.set(licenseKey, { rev: cfgRev, at: Date.now() });
+      }
     }
 
     return NextResponse.json({ ok: true, cfg_rev: cfgRev });

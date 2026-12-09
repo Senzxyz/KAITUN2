@@ -100,7 +100,7 @@ export interface ScreensResponse {
 export type Lang = 'th' | 'en';
 
 // the script reports every 2 minutes; 5 minutes of silence = the screen is gone
-export const ONLINE_MS = 5 * 60 * 1000;
+export const ONLINE_MS = 12 * 60 * 1000; // screens report every 5 minutes
 
 export function isOnline(s: Screen, nowMs: number) {
   return nowMs - new Date(s.updated_at).getTime() < ONLINE_MS;

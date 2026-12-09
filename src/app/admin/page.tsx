@@ -523,7 +523,7 @@ function AllScreens({
                       onClick={() =>
                         onDelete(
                           `sync_key=${encodeURIComponent(s.sync_key)}`,
-                          `ลบจอ ${s.username}? ถ้ายังรันอยู่จะกลับมาเองภายใน 2 นาที`
+                          `ลบจอ ${s.username}? ถ้ายังรันอยู่จะกลับมาเองภายใน 5 นาที`
                         )
                       }
                       className="rounded px-2 py-1 text-xs text-ember hover:bg-ember/10"

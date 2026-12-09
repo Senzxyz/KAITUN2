@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
   }
 
   // running screens per key (reported in the last 10 minutes)
-  const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
   const { data: live } = await supabase
     .from('farm_accounts')
     .select('license_key, user_id')
@@ -151,7 +151,7 @@ export async function PATCH(req: NextRequest) {
     if (body.reset_devices === true) {
       await supabase.from('license_devices').delete().eq('license_key', keyCode);
       // drop this key's screens that are no longer running
-      const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+      const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
       await supabase.from('farm_accounts').delete().eq('license_key', keyCode).lt('updated_at', since);
     }
 

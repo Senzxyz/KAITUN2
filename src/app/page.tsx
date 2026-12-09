@@ -31,7 +31,7 @@ import {
 const KEY_STORE = 'senzy_license_key';
 const LANG_STORE = 'senzy_lang';
 const LOGCUT_STORE = 'senzy_log_cut';
-const POLL_MS = 30_000;
+const POLL_MS = 60_000;
 
 const T = {
   th: {

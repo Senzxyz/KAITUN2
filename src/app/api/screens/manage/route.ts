@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic';
 
 // A customer removes old (offline) screens of their own key.
 // Screens that reported in the last 5 minutes are still running and are never deleted.
-const ONLINE_MS = 5 * 60 * 1000;
+const ONLINE_MS = 12 * 60 * 1000;
 
 export async function POST(req: NextRequest) {
   try {

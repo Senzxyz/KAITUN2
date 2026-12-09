@@ -62,7 +62,7 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ ok: true, deleted: 1 });
   }
   if (req.nextUrl.searchParams.get('offline') === '1') {
-    const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
     const { data, error } = await supabase.from('farm_accounts').delete().lt('updated_at', since).select('sync_key');
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     return NextResponse.json({ ok: true, deleted: (data || []).length });

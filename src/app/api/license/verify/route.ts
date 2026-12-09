@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 
-const ACTIVE_MS = 10 * 60 * 1000;
+const ACTIVE_MS = 15 * 60 * 1000;
 
 export async function POST(req: NextRequest) {
   try {
