@@ -26,6 +26,7 @@ export interface UnitInfo {
   icon_url?: string;
   count?: number;
   rarity?: string;
+  bag?: boolean;
 }
 
 export interface GearItem {
@@ -61,10 +62,13 @@ export interface ScreenDetail extends Screen {
 
 // one bag row: [name, rarity 1-8, grade, quality %, +level, worn by]
 export type BagItem = [string, number, string, number, number, string];
+// [id, name, category, count, rarity] of non-gear items (eggs, secret tokens, materials...)
+export type BagThing = [string, string, string, number, string];
 export interface BagInfo {
   at: number;
   cap: number;
   items: BagItem[];
+  things?: BagThing[] | null;
 }
 export interface PetRow {
   n: string;

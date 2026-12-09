@@ -7,6 +7,7 @@ import { DiscordUser, useDiscord } from '@/lib/discord';
 import {
   GEAR_TONE,
   BagInfo,
+  BagItem,
   GearItem,
   Lang,
   PetInfo,
@@ -99,6 +100,15 @@ const T = {
     noBag: 'ยังไม่มีข้อมูลกระเป๋า ต้องใช้สคริปต์เวอร์ชันล่าสุด ข้อมูลจะขึ้นภายใน 5 นาที',
     noPets: 'ยังไม่มีข้อมูลสัตว์เลี้ยง ต้องใช้สคริปต์เวอร์ชันล่าสุด ข้อมูลจะขึ้นภายใน 5 นาที',
     wornBy: 'ใส่อยู่',
+    secretTitle: 'ตัวลับ',
+    secretNone: 'ยังไม่ได้ตัวลับ',
+    secretHave: (n: number) => `ได้แล้ว ${n} ตัว`,
+    secretInBag: 'อยู่ในกระเป๋าเป็นไอเทม ยังไม่ได้กดใช้',
+    bagThings: 'ไอเทม',
+    gearView: 'เกียร์',
+    viewList: 'ทุกชิ้น',
+    viewUnit: 'สรุปตามตัวละคร',
+    spare: 'ยังไม่มีใครใส่',
     eggs: 'ไข่ที่ยังไม่ฟัก',
     equipped: 'ใช้อยู่',
     shiny: 'Shiny',
@@ -185,6 +195,15 @@ const T = {
     noBag: 'No bag data yet. Needs the latest script; it shows up within 5 minutes.',
     noPets: 'No pet data yet. Needs the latest script; it shows up within 5 minutes.',
     wornBy: 'Worn by',
+    secretTitle: 'Secret',
+    secretNone: 'No secret yet',
+    secretHave: (n: number) => `${n} obtained`,
+    secretInBag: 'In the bag as an item, not used yet',
+    bagThings: 'Items',
+    gearView: 'Gear',
+    viewList: 'All pieces',
+    viewUnit: 'By unit',
+    spare: 'Not worn',
     eggs: 'Unhatched eggs',
     equipped: 'Equipped',
     shiny: 'Shiny',
@@ -1101,6 +1120,30 @@ function DetailPanel({
         )}
 
         <div className={`flex-1 space-y-7 overflow-y-auto px-5 py-5 ${tab === 'overview' ? '' : 'hidden'}`}>
+          {detail && (
+            <div
+              className={`rounded-md border px-3 py-2.5 ${
+                (detail.secret_units || []).length > 0 ? 'border-gold/50 bg-gold/10' : 'border-line bg-panel'
+              }`}
+            >
+              <p className="text-xs text-faint">{t.secretTitle}</p>
+              {(detail.secret_units || []).length === 0 ? (
+                <p className="mt-1 text-sm text-mute">{t.secretNone}</p>
+              ) : (
+                <>
+                  <p className="mt-1 text-sm font-medium text-gold">{t.secretHave((detail.secret_units || []).length)}</p>
+                  <ul className="mt-1 space-y-0.5 text-sm text-ink">
+                    {(detail.secret_units || []).map((u, i) => (
+                      <li key={i}>
+                        {u.name}
+                        {u.bag && <span className="ml-1 text-xs text-mute">({t.secretInBag})</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
           {splitStatus(screen).why && (
             <div className="rounded-md border border-line bg-panel px-3 py-2.5">
               <p className="text-xs text-faint">{lang === 'th' ? 'ตอนนี้บอทกำลังทำอะไร' : 'What the bot is doing'}</p>
@@ -1224,8 +1267,18 @@ function BagView({
 }) {
   const [rarity, setRarity] = useState(0);
   const [q, setQ] = useState('');
+  const [byUnit, setByUnit] = useState(false);
   if (loading) return <p className="text-sm text-mute">{t.loading}</p>;
   if (!bag || !Array.isArray(bag.items)) return <p className="text-sm text-faint">{t.noBag}</p>;
+  const things = Array.isArray(bag.things) ? bag.things : [];
+  const groups: Record<string, BagItem[]> = {};
+  for (const it of bag.items) {
+    const k = it[5] || '';
+    (groups[k] = groups[k] || []).push(it);
+  }
+  const unitNames = Object.keys(groups)
+    .filter((k) => k !== '')
+    .sort((a, b) => groups[b].length - groups[a].length || a.localeCompare(b));
   const counts: Record<number, number> = {};
   for (const it of bag.items) counts[it[1]] = (counts[it[1]] || 0) + 1;
   const rarities = Object.keys(counts)
@@ -1237,6 +1290,60 @@ function BagView({
   );
   return (
     <div className="space-y-3 text-sm">
+      {things.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs text-faint">{t.bagThings}</p>
+          <ul className="divide-y divide-line rounded-md border border-line">
+            {things.map((it, i) => {
+              const top = /^(SECRET|DIVINE)$/i.test(it[4]);
+              return (
+                <li key={i} className="flex items-center justify-between gap-3 px-3 py-1.5">
+                  <span className={`min-w-0 truncate ${top ? 'font-medium text-gold' : 'text-ink'}`}>
+                    {it[1]}
+                    {it[4] && <span className="ml-1.5 text-xs text-mute">{it[4]}</span>}
+                  </span>
+                  <span className="num shrink-0 text-mute">x{it[3]}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      <div className="flex gap-1.5">
+        <Chip on={!byUnit} onClick={() => setByUnit(false)}>
+          {t.viewList}
+        </Chip>
+        <Chip on={byUnit} onClick={() => setByUnit(true)}>
+          {t.viewUnit}
+        </Chip>
+      </div>
+      {byUnit ? (
+        <div className="space-y-3">
+          {unitNames.map((u) => (
+            <div key={u} className="rounded-md border border-line">
+              <p className="border-b border-line px-3 py-1.5 font-medium text-ink">
+                {u} <span className="text-xs text-faint">{groups[u].length} {t.pieces}</span>
+              </p>
+              <ul className="divide-y divide-line">
+                {groups[u].map((it, i) => (
+                  <li key={i} className="flex items-center justify-between gap-3 px-3 py-1">
+                    <span className={`min-w-0 truncate ${GEAR_TONE[RARITY_NAMES[it[1]]] || 'text-ink'}`}>{it[0]}</span>
+                    <span className="num shrink-0 text-right">
+                      {it[2] && <b className="text-ink">{it[2]}</b>}
+                      <span className="ml-1.5 text-xs text-faint">{it[3]}%</span>
+                      {it[4] > 0 && <span className="ml-1.5 text-mute">+{it[4]}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <p className="text-xs text-faint">
+            {t.spare}: {(groups[''] || []).length} {t.pieces}
+          </p>
+        </div>
+      ) : (
+      <>
       <div className="flex items-baseline justify-between gap-3">
         <span className="num text-ink">
           {bag.items.length}
@@ -1283,6 +1390,8 @@ function BagView({
             </li>
           ))}
         </ul>
+      )}
+      </>
       )}
     </div>
   );

@@ -28,7 +28,9 @@ function formatUnitNames(units: unknown): string {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    // Postgres jsonb rejects \u0000 ("unsupported Unicode escape sequence"): drop it before parsing
+    const raw = (await req.text()).replace(/\\u0000/g, '');
+    const body = JSON.parse(raw);
     const syncKey = typeof body.sync_key === 'string' ? body.sync_key.trim().toUpperCase() : '';
     const licenseKey = typeof body.license_key === 'string' ? body.license_key.trim().toUpperCase() : null;
 
