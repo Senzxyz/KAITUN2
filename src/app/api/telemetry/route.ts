@@ -77,6 +77,7 @@ export async function POST(req: NextRequest) {
       status: String(body.status || 'Running').slice(0, 120),
       phase,
       has_secret: hasSecret,
+      secret_gear: int(body.secret_gear),
       secret_notified: secretNotified,
       secret_units: Array.isArray(body.secret_units) ? body.secret_units.slice(0, 20) : [],
       mythic_units: Array.isArray(body.mythic_units) ? body.mythic_units.slice(0, 20) : [],
@@ -190,7 +191,7 @@ export async function POST(req: NextRequest) {
       .upsert(record, { onConflict: 'sync_key' });
 
     // newer columns (gear / bag / pets) not added in Supabase yet -> save everything else
-    for (const col of ['gear', 'bag', 'pets']) {
+    for (const col of ['gear', 'bag', 'pets', 'secret_gear']) {
       if (error && col in record && new RegExp(col, 'i').test(error.message)) {
         delete record[col];
         ({ error } = await supabase.from('farm_accounts').upsert(record, { onConflict: 'sync_key' }));

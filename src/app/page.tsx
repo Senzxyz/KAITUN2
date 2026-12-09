@@ -48,6 +48,8 @@ const T = {
     perHour: 'ต่อชั่วโมง',
     online: 'จอออนไลน์',
     secrets: 'จอที่ได้ตัวลับ',
+    secretGear: 'จอที่มีเกียร์ Secret',
+    secretGearTip: (n: number) => `มีเกียร์ Secret ${n} ชิ้น`,
     screens: 'จอที่รันอยู่',
     noScreens: 'ยังไม่มีจอที่รันอยู่',
     noScreensHelp: 'เปิดสคริปต์ในเกมด้วยคีย์นี้ จอจะขึ้นที่นี่เองภายใน 2 นาที',
@@ -151,6 +153,8 @@ const T = {
     perHour: 'per hour',
     online: 'Screens online',
     secrets: 'Screens with a secret',
+    secretGear: 'Screens with Secret gear',
+    secretGearTip: (n: number) => `${n} Secret gear`,
     screens: 'Running screens',
     noScreens: 'No screens running yet',
     noScreensHelp: 'Start the script in game with this key. Screens appear here within 2 minutes.',
@@ -486,6 +490,7 @@ export default function Page() {
   const totalGems = online.reduce((a, s) => a + (Number(s.gems) || 0), 0);
   const totalRate = online.reduce((a, s) => a + (Number(s.gems_per_hour) || 0), 0);
   const secretCount = screens.filter((s) => s.has_secret).length;
+  const secretGearCount = screens.filter((s) => (s.secret_gear || 0) > 0).length;
   const maxDevices = resp?.max_devices ?? 0;
   const selectedScreen = screens.find((s) => s.sync_key === selected) || null;
 
@@ -546,6 +551,9 @@ export default function Page() {
               value={maxDevices > 0 ? `${online.length} / ${maxDevices}` : String(online.length)}
             />
             {secretCount > 0 && <Stat label={t.secrets} value={String(secretCount)} tone="text-gold" />}
+            {secretGearCount > 0 && (
+              <Stat label={t.secretGear} value={String(secretGearCount)} tone="text-[#F29BE0]" />
+            )}
             <div className="flex items-end gap-2">
               <button
                 onClick={() => setGearOpen(true)}
@@ -933,6 +941,11 @@ function ScreenTable({
                     {s.has_secret && (
                       <span className="text-xs font-medium text-gold" title={t.secretGot}>
                         ★
+                      </span>
+                    )}
+                    {(s.secret_gear || 0) > 0 && (
+                      <span className="text-xs font-medium text-[#F29BE0]" title={t.secretGearTip(s.secret_gear || 0)}>
+                        ◆{(s.secret_gear || 0) > 1 ? s.secret_gear : ''}
                       </span>
                     )}
                   </div>

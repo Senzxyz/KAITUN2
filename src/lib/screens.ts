@@ -16,6 +16,7 @@ export interface Screen {
   status: string;
   phase: string;
   has_secret: boolean;
+  secret_gear?: number;
   logs: string[];
   updated_at: string;
 }
